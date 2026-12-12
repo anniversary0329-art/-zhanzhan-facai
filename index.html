@@ -851,6 +851,7 @@ pre.diag { background: #f6f2e8; padding: 12px; border-radius: 10px; font-size: 1
 .cloud-join input { flex: 1; min-width: 0; padding: 9px 12px; border: 1.5px solid #cdbf9f; border-radius: 10px; font-size: 18px; letter-spacing: 3px; text-transform: uppercase; background: #fff; }
 .rcode { letter-spacing: 2px; color: var(--navy); font-size: 14px; }
 .share-link, .sync a[data-s="share"] { color: var(--navy-2); font-weight: 700; text-decoration: underline; cursor: pointer; margin-left: 6px; }
+.btn.armed { background: #b3261e !important; border-color: #8e1b1b !important; color: #fff !important; animation: pop .2s ease-out; }
 </style>
 </head>
 <body>
@@ -977,7 +978,7 @@ const JAPAN_PATH = "M142.4,1420.0L143.8,1425.4L141.8,1427.1L138.1,1435.6L135.5,1
    站站發財 — 鐵路大富翁
    功能 1：地圖、擲骰移動、岔路選方向、月份推進、公用槽多人輪流
    ===================================================================== */
-const APP_VERSION = '3.2';
+const APP_VERSION = '3.2.1';
 const APP_STAGE = '功能 25：房間代碼';
 const DATA_FILE = '遊戲資料.xlsx';
 // 雲端資料庫網址（Firebase 即時資料庫）；開始畫面的「雲端資料庫網址」可以改，改的會記在這台
@@ -8535,14 +8536,25 @@ function renderAct() {
     if (a === 'roll') doRoll();
     if (a === 'lobby') leaveGame();
     if (a === 'result') showResults(false);
-    if (a === 'skipbuy') doSkipBuy();
+    if (a === 'skipbuy') confirmTap(b, '再按一次：確定不買、結束回合', doSkipBuy);
     if (a === 'speed') { Speed.fast = !Speed.fast; MapView.applyAnim(); Cpu.touch(); renderAct(); toast(Speed.fast ? '⏩ 快轉：不播動畫，電腦玩家會很快玩完' : '▶ 回到一般速度'); }
   });
   $$('[data-choice]', el).forEach(b => b.onclick = () => choose(b.dataset.choice));
-  $$('[data-buy]', el).forEach(b => b.onclick = () => doBuy(b.dataset.buy));
+  $$('[data-buy]', el).forEach(b => b.onclick = () => confirmTap(b, '確定買？', () => doBuy(b.dataset.buy)));
   $$('[data-sell]', el).forEach(b => b.onclick = () => doSell(b.dataset.sell));
   $$('[data-sellcard]', el).forEach(b => b.onclick = () => doSellCard(b.dataset.sellcard));
   $$('[data-card]', el).forEach(b => b.onclick = () => openCardModal(+b.dataset.owner, b.dataset.card));
+}
+// 手機（觸控）上，買物件、不買這種按了就換人的按鈕要按兩次，避免滑動清單時誤觸
+const isTouch = () => !!(window.matchMedia && matchMedia('(hover: none)').matches);
+function confirmTap(btn, label, fn) {
+  if (!btn || !isTouch()) { fn(); return; }
+  const now = Date.now();
+  if (btn.dataset.armed && now - +btn.dataset.armed < 4000 && now - +btn.dataset.armed > 250) { fn(); return; }
+  $$('.armed', btn.closest('.act') || document).forEach(x => { if (x !== btn) { x.classList.remove('armed'); delete x.dataset.armed; if (x.dataset.label) x.textContent = x.dataset.label; } });
+  btn.dataset.armed = now; btn.dataset.label = btn.dataset.label || btn.textContent;
+  btn.textContent = label; btn.classList.add('armed');
+  setTimeout(() => { if (btn.isConnected && btn.dataset.armed === String(now)) { btn.classList.remove('armed'); delete btn.dataset.armed; btn.textContent = btn.dataset.label; } }, 4000);
 }
 // 衰神附身、點數減半的提醒（右邊面板）
 function curseNote(i, mine) {
