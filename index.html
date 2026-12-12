@@ -846,6 +846,11 @@ pre.diag { background: #f6f2e8; padding: 12px; border-radius: 10px; font-size: 1
 @media (max-width: 760px) {
   .errbar { top: 0; bottom: auto; padding-top: max(10px, env(safe-area-inset-top)); flex-wrap: wrap; }
 }
+/* 房間代碼 */
+.cloud-join { display: flex; gap: 8px; margin: 0 0 8px; }
+.cloud-join input { flex: 1; min-width: 0; padding: 9px 12px; border: 1.5px solid #cdbf9f; border-radius: 10px; font-size: 18px; letter-spacing: 3px; text-transform: uppercase; background: #fff; }
+.rcode { letter-spacing: 2px; color: var(--navy); font-size: 14px; }
+.share-link, .sync a[data-s="share"] { color: var(--navy-2); font-weight: 700; text-decoration: underline; cursor: pointer; margin-left: 6px; }
 </style>
 </head>
 <body>
@@ -906,6 +911,8 @@ pre.diag { background: #f6f2e8; padding: 12px; border-radius: 10px; font-size: 1
     <section class="card" id="lobby-data"></section>
     <section class="card">
       <h2>對局 <button id="btn-new" class="btn primary">＋ 建立新對局</button></h2>
+      <div id="cloud-join" class="cloud-join hidden"><input type="text" id="join-code" maxlength="6" placeholder="輸入房間代碼" autocomplete="off" autocapitalize="characters" spellcheck="false"><button id="btn-join" class="btn navy">加入</button></div>
+      <p id="cloud-join-tip" class="muted hidden" style="font-size:13px;margin:-4px 0 10px;line-height:1.6">這裡只列出這台進過的對局。要加入別人的對局，輸入對方給你的房間代碼，或直接點對方傳的邀請連結。</p>
       <div id="lobby-games" class="games"></div>
       <p class="muted lobby-hint">其他人：在自己的電腦打開同一個 站站發財.html、選同一個資料夾，就會在這裡看到對局；按「進入」，再選自己的名字。</p>
     </section>
@@ -970,8 +977,8 @@ const JAPAN_PATH = "M142.4,1420.0L143.8,1425.4L141.8,1427.1L138.1,1435.6L135.5,1
    站站發財 — 鐵路大富翁
    功能 1：地圖、擲骰移動、岔路選方向、月份推進、公用槽多人輪流
    ===================================================================== */
-const APP_VERSION = '3.1.1';
-const APP_STAGE = '功能 24：手機版面';
+const APP_VERSION = '3.2';
+const APP_STAGE = '功能 25：房間代碼';
 const DATA_FILE = '遊戲資料.xlsx';
 // 雲端資料庫網址（Firebase 即時資料庫）；開始畫面的「雲端資料庫網址」可以改，改的會記在這台
 const CLOUD_DB_URL = 'https://taotilan-game-default-rtdb.asia-southeast1.firebasedatabase.app';
@@ -4550,32 +4557,61 @@ class CloudStore {
     if (!this.file) { const e = new Error(`還沒有遊戲資料：請按「重新讀取資料」選擇 ${DATA_FILE}`); e.name = 'NoData'; throw e; }
     return this.file;
   }
+  // 房間代碼：每局一組 6 碼（去掉容易看錯的 0 O 1 I L），知道代碼才進得去
+  static isCode(k) { return /^[A-HJKMNP-Z2-9]{6}$/.test(k); }
+  static newCode() { const A = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789'; let s = ''; const r = crypto.getRandomValues(new Uint32Array(6)); for (const x of r) s += A[x % A.length]; return s; }
+  rooms() { return pref.get('cloud:rooms', []).filter(x => typeof x === 'string'); }
+  addRoom(k) { const r = this.rooms().filter(x => x !== k); r.unshift(k); pref.set('cloud:rooms', r.slice(0, 30)); }
+  forgetRoom(k) { pref.set('cloud:rooms', this.rooms().filter(x => x !== k)); }
+  async roomExists(code) { return !!(await this.req('GET', '/v/' + code)); }
   async listGames() {
-    const vs = (await this.req('GET', '/v')) || {};
+    // 只列這台進過的房間；資料庫還在測試模式時，也列出還沒換成房間代碼的舊對局
+    const keys = new Set(this.rooms().map(fbKey));
+    let legacy = [];
+    try { legacy = Object.keys((await this.req('GET', '/v', undefined, '?shallow=true')) || {}).filter(k => !CloudStore.isCode(k)); } catch (e) { /* 正式規則不准列出全部，正常 */ }
+    legacy.forEach(k => keys.add(k));
     const out = [];
-    await Promise.all(Object.keys(vs).map(async k => {
-      const id = fbUnkey(k), v = vs[k], sg = this.sig(v);
+    await Promise.all([...keys].map(async k => {
+      const id = fbUnkey(k);
       try {
+        const v = await this.req('GET', '/v/' + k), sg = this.sig(v);
+        if (!v) { if (CloudStore.isCode(k)) this.forgetRoom(k); return; }
         if (!this.cache[k] || this.cache[k].sig !== sg) {
           const txt = await this.req('GET', '/s/' + k);
           if (txt == null) return;
           this.cache[k] = { sig: sg, state: JSON.parse(txt) };
         }
         const st = this.cache[k].state;
-        if (st && st.format === 'zzfc-state') out.push({ id, state: st });
-      } catch (e) { out.push({ id, error: errMsg(e) }); }
+        if (st && st.format === 'zzfc-state') out.push({ id, state: st, code: CloudStore.isCode(k) ? k : '', legacy: !CloudStore.isCode(k) });
+      } catch (e) { out.push({ id, error: errMsg(e), code: CloudStore.isCode(k) ? k : '' }); }
     }));
-    return out.sort((a, b) => (a.id < b.id ? -1 : 1));
+    return out;
   }
   async createGame(name, snap, state) {
-    const keys = Object.keys((await this.req('GET', '/v', undefined, '?shallow=true')) || {});
-    const base = sanitizeName(name);
-    let id = base, n = 1;
-    while (keys.includes(fbKey(id))) { n++; id = `${base}(${n})`; }
-    const k = fbKey(id), v = { v: state.version, w: state.lastWriter || CLIENT_ID, at: Date.now() };
+    let id;
+    for (let i = 0; i < 8; i++) { id = CloudStore.newCode(); if (!(await this.roomExists(id))) break; }
+    const k = id, v = { v: state.version, w: state.lastWriter || CLIENT_ID, at: Date.now() };
     await this.req('PATCH', '', { ['d/' + k]: JSON.stringify(snap), ['s/' + k]: JSON.stringify(state), ['v/' + k]: v });
     this.seen[k] = this.sig(v);
+    this.addRoom(k);
     return id;
+  }
+  // 舊對局（用名稱存的）搬到新的房間代碼
+  async migrate(id) {
+    const k = fbKey(id);
+    const [d, s, c] = await Promise.all([this.req('GET', '/d/' + k), this.req('GET', '/s/' + k), this.req('GET', '/c/' + k)]);
+    if (d == null || s == null) { const e = new Error('舊對局的存檔不完整，沒辦法搬'); e.name = 'NotFoundError'; throw e; }
+    const st = JSON.parse(s);
+    let code;
+    for (let i = 0; i < 8; i++) { code = CloudStore.newCode(); if (!(await this.roomExists(code))) break; }
+    const v = { v: st.version, w: st.lastWriter || CLIENT_ID, at: Date.now() };
+    const up = { ['d/' + code]: d, ['s/' + code]: s, ['v/' + code]: v };
+    if (c != null) up['c/' + code] = c;
+    await this.req('PATCH', '', up);
+    await this.req('PATCH', '', { ['v/' + k]: null, ['s/' + k]: null, ['d/' + k]: null, ['c/' + k]: null });
+    delete this.cache[k];
+    this.addRoom(code);
+    return code;
   }
   async loadState(id) {
     const k = fbKey(id), [v, txt] = await Promise.all([this.req('GET', '/v/' + k), this.req('GET', '/s/' + k)]);
@@ -4611,7 +4647,15 @@ class CloudStore {
     const k = fbKey(id);
     await this.req('PATCH', '', { ['v/' + k]: null, ['s/' + k]: null, ['d/' + k]: null, ['c/' + k]: null });
     delete this.cache[k]; delete this.seen[k];
+    this.forgetRoom(k);
   }
+}
+const roomLink = code => location.origin + location.pathname + '?room=' + code;
+async function shareRoom(code, name) {
+  const url = roomLink(code), text = `來玩站站發財「${name || ''}」！房間代碼 ${code}`;
+  try { if (navigator.share && /^https?:$/.test(location.protocol)) { await navigator.share({ title: '站站發財', text, url }); return; } } catch (e) { if (e && e.name === 'AbortError') return; }
+  try { await navigator.clipboard.writeText(`${text}\n${url}`); toast('已複製邀請連結，貼給朋友就能加入'); }
+  catch (e) { openModal(`<h2>邀請朋友</h2><p>房間代碼：<b style="font-size:22px;letter-spacing:3px">${code}</b></p><p style="word-break:break-all">${esc(url)}</p><div class="modal-actions"><button class="btn primary" data-x>好</button></div>`, box => { $('[data-x]', box).onclick = closeModal; }); }
 }
 
 /* ---------- 遊戲規則（純資料運算，不碰畫面） ---------- */
@@ -7014,6 +7058,8 @@ const Start = {
     $('#btn-pick').disabled = !can;
     $('#btn-pick').addEventListener('click', () => this.pick());
     $('#cloud-url').value = cloudUrl();
+    const qRoom = new URLSearchParams(location.search).get('room');
+    if (qRoom) { App.pendingRoom = qRoom; if (cloudUrl()) setTimeout(() => this.useCloud(), 0); }
     $('#btn-cloud-save').onclick = () => { pref.set('cloudUrl', $('#cloud-url').value.trim()); toast('已儲存'); };
     $('#btn-cloud').addEventListener('click', () => this.useCloud());
     $('#file-xlsx-cloud').addEventListener('change', e => Lobby.useCloudFile(e.target.files[0]));
@@ -7067,7 +7113,7 @@ const Start = {
     btn.disabled = true; btn.textContent = '連線中…';
     try {
       const store = new CloudStore(base);
-      await store.req('GET', '/v', undefined, '?shallow=true');
+      await store.req('GET', '/v/AAAAAA'); // 測試連線（正式規則不准列出全部，所以讀一個房間）
       const cached = await KV.get('cloudXlsx');
       if (cached && cached.buf) store.file = cached;
       App.store = store;
@@ -7114,6 +7160,11 @@ const Lobby = {
     $('#lobby-title').textContent = App.data ? App.data.settings.gameName : '站站發財';
     $('#btn-change-dir').textContent = App.store.kind === 'folder' ? '換資料夾' : '回開始畫面';
     $('#btn-new').disabled = !App.data;
+    const cloud = App.store.kind === 'cloud';
+    $('#cloud-join').classList.toggle('hidden', !cloud); $('#cloud-join-tip').classList.toggle('hidden', !cloud);
+    $('#btn-join').onclick = () => this.join($('#join-code').value);
+    $('#join-code').onkeydown = e => { if (e.key === 'Enter') this.join($('#join-code').value); };
+    if (cloud && App.pendingRoom) { const r = App.pendingRoom; App.pendingRoom = null; history.replaceState(null, '', location.pathname); setTimeout(() => this.join(r), 0); }
     this.renderData();
     this.sig = '';
     await this.refresh();
@@ -7171,7 +7222,7 @@ const Lobby = {
     const sig = JSON.stringify(games.map(g => [g.id, g.error, g.state && g.state.version])) + Math.floor(Date.now() / 30000);
     if (sig === this.sig) return;
     this.sig = sig;
-    if (!games.length) { $('#lobby-games').innerHTML = '<div class="empty">還沒有任何對局。按右上角「建立新對局」開始。</div>'; return; }
+    if (!games.length) { $('#lobby-games').innerHTML = `<div class="empty">還沒有任何對局。按「建立新對局」開始${App.store.kind === 'cloud' ? '，或輸入朋友給你的房間代碼' : ''}。</div>`; return; }
     $('#lobby-games').innerHTML = games.map(g => {
       if (g.error) return `<div class="game-row"><div><div class="gname">${esc(g.id)}</div><div class="ginfo err">存檔讀不到：${esc(g.error)}</div></div>
         <div class="gacts"><button class="btn small danger" data-del="${esc(g.id)}">刪除</button></div></div>`;
@@ -7181,14 +7232,38 @@ const Lobby = {
         : `第 ${Rules.year(s)} 年 ${Rules.month(s)} 月（第 ${s.round + 1}／${Rules.totalRounds(s)} 輪）・輪到 ${esc(s.players[s.turn].name)}`;
       return `<div class="game-row ${over ? 'over' : ''}">
         <div><div class="gname">${esc(s.name)}</div>
-          <div class="ginfo"><span class="pchips">${s.players.map(p => `<i style="background:${p.color}"></i>`).join('')}</span>${s.players.map(p => esc(p.name) + (p.cpu ? '🤖' : '')).join('、')}<br>${prog}・${timeAgo(s.updatedAt)}更新</div></div>
-        <div class="gacts"><button class="btn small danger" data-del="${esc(g.id)}">刪除</button><button class="btn navy" data-enter="${esc(g.id)}">${over ? '查看' : '進入'}</button></div></div>`;
+          <div class="ginfo"><span class="pchips">${s.players.map(p => `<i style="background:${p.color}"></i>`).join('')}</span>${s.players.map(p => esc(p.name) + (p.cpu ? '🤖' : '')).join('、')}<br>${prog}・${timeAgo(s.updatedAt)}更新</div>
+        ${g.code ? `<div class="ginfo">房間代碼 <b class="rcode">${g.code}</b> <a class="share-link" data-share="${g.code}" data-name="${esc(s.name)}">邀請朋友</a></div>` : ''}${g.legacy ? '<div class="ginfo warn">舊對局：進入時會自動換成房間代碼</div>' : ''}</div>
+        <div class="gacts"><button class="btn small danger" data-del="${esc(g.id)}">刪除</button><button class="btn navy" data-enter="${esc(g.id)}" data-legacy="${g.legacy ? 1 : 0}">${over ? '查看' : '進入'}</button></div></div>`;
     }).join('');
-    $$('[data-enter]', $('#lobby-games')).forEach(b => b.onclick = () => enterGame(b.dataset.enter));
+    $$('[data-enter]', $('#lobby-games')).forEach(b => b.onclick = () => this.enter(b.dataset.enter, b.dataset.legacy === '1'));
+    $$('[data-share]', $('#lobby-games')).forEach(b => b.onclick = () => shareRoom(b.dataset.share, b.dataset.name));
     $$('[data-del]', $('#lobby-games')).forEach(b => b.onclick = () => this.confirmDelete(b.dataset.del));
   },
+  async enter(id, legacy) {
+    if (App.store.kind === 'cloud' && legacy) {
+      try {
+        const seat = sessionStorage.getItem('zzfc:seat:' + id);
+        const code = await App.store.migrate(id);
+        if (seat != null) sessionStorage.setItem('zzfc:seat:' + code, seat);
+        toast(`已換成房間代碼 ${code}`);
+        id = code;
+      } catch (e) { toast('換房間代碼失敗：' + errMsg(e), 'err', 5000); return; }
+    }
+    if (App.store.kind === 'cloud') App.store.addRoom(id);
+    enterGame(id);
+  },
+  async join(raw) {
+    const code = String(raw || '').toUpperCase().replace(/[^A-Z0-9]/g, '').replace(/O/g, '0');
+    if (!CloudStore.isCode(code)) { toast('房間代碼是 6 個英文字母或數字', 'warn'); return; }
+    let ok = false;
+    try { ok = await App.store.roomExists(code); } catch (e) { toast('連不上雲端：' + errMsg(e), 'err'); return; }
+    if (!ok) { toast(`找不到房間 ${code}（代碼打錯，或對局已被刪除）`, 'err', 4000); return; }
+    $('#join-code').value = '';
+    this.enter(code, false);
+  },
   confirmDelete(id) {
-    openModal(`<h2>刪除對局？</h2><p>確定要刪除「<b>${esc(id)}</b>」嗎？刪掉就找不回來了${App.store.shared ? '，其他電腦和手機也會看不到這一局' : ''}。</p>
+    openModal(`<h2>刪除對局？</h2><p>確定要刪除「<b>${esc((App.store.cache && App.store.cache[fbKey(id)] && App.store.cache[fbKey(id)].state.name) || id)}</b>」嗎？刪掉就找不回來了${App.store.shared ? '，其他電腦和手機也會看不到這一局' : ''}。</p>
       <div class="modal-actions"><button class="btn" data-x>取消</button><button class="btn primary" data-ok>刪除</button></div>`, box => {
       $('[data-x]', box).onclick = closeModal;
       $('[data-ok]', box).onclick = async () => {
@@ -8565,7 +8640,7 @@ function renderSync() {
   let line1;
   if (G.store.shared) {
     const bad = G.syncError || G.writeFailed;
-    line1 = `<span>${G.store.kind === 'cloud' ? '雲端' : '公用槽'}：${bad ? `<span class="bad">⚠ ${esc(G.syncError ? '讀取失敗：' + G.syncError : '寫入失敗：' + (G.writeError || ''))}</span>` : `已同步（${timeAgo(G.lastSyncOk)}）`}</span>
+    line1 = `${G.store.kind === 'cloud' && CloudStore.isCode(G.id) ? `<span>房間 <b>${G.id}</b> <a data-s="share">邀請朋友</a></span>` : ''}<span>${G.store.kind === 'cloud' ? '雲端' : '公用槽'}：${bad ? `<span class="bad">⚠ ${esc(G.syncError ? '讀取失敗：' + G.syncError : '寫入失敗：' + (G.writeError || ''))}</span>` : `已同步（${timeAgo(G.lastSyncOk)}）`}</span>
       <span>讀 ${G.readMs}ms／寫 ${G.writeMs}ms</span>`;
   } else line1 = '<span>單機模式：存檔在這台電腦</span>';
   const cpuLine = Cpu.has() && G.state.phase !== 'over'
@@ -8577,6 +8652,7 @@ function renderSync() {
     if (a.dataset.s === 'seat') openSeatModal();
     if (a.dataset.s === 'sound') { pref.set('sound', !pref.get('sound', true)); Sound.unlock(); renderSync(); }
     if (a.dataset.s === 'diag') openDiag();
+    if (a.dataset.s === 'share') shareRoom(G.id, G.state.name);
   });
 }
 setInterval(() => { if (G && App.screen === 'game') renderSync(); }, 5000);
@@ -8658,7 +8734,7 @@ boot();
 /* 測試用：讓自動測試可以直接指定資料夾 */
 window.ZZ = {
   useFolder: dir => Start.useFolder(dir),
-  useCloud: () => Start.useCloud(), CloudStore, fbKey, fbUnkey,
+  useCloud: () => Start.useCloud(), CloudStore, fbKey, fbUnkey, get Lobby() { return Lobby; },
   get G() { return G; },
   get App() { return App; },
   Rules, XLSXLite, buildGameData, Dice, MapView, Anim, FX, normSettings, Banner, distancesFrom, propsAt, doAck, showResults, doUseCard, doSellCard, openCardModal, CARD_EFFECTS, queueCurseFx, queueNewsFx, regionMap, parseMonths,
