@@ -843,6 +843,9 @@ pre.diag { background: #f6f2e8; padding: 12px; border-radius: 10px; font-size: 1
   .legend { display: none; }
   .modal-box { max-height: 94vh; padding: 14px 16px; }
 }
+@media (max-width: 760px) {
+  .errbar { top: 0; bottom: auto; padding-top: max(10px, env(safe-area-inset-top)); flex-wrap: wrap; }
+}
 </style>
 </head>
 <body>
@@ -967,7 +970,7 @@ const JAPAN_PATH = "M142.4,1420.0L143.8,1425.4L141.8,1427.1L138.1,1435.6L135.5,1
    站站發財 — 鐵路大富翁
    功能 1：地圖、擲骰移動、岔路選方向、月份推進、公用槽多人輪流
    ===================================================================== */
-const APP_VERSION = '3.1';
+const APP_VERSION = '3.1.1';
 const APP_STAGE = '功能 24：手機版面';
 const DATA_FILE = '遊戲資料.xlsx';
 // 雲端資料庫網址（Firebase 即時資料庫）；開始畫面的「雲端資料庫網址」可以改，改的會記在這台
@@ -7786,8 +7789,16 @@ async function runMove() {
   } finally {
     sess.moving = false;
     if (G === sess) { sess.choice = null; MapView.clearChoice(); renderAll(); }
+    // 移動被別台的存檔打斷時（換成最新狀態），停下來之後要從最新狀態接著走，不然會卡在「移動中…」
+    if (G === sess && sess.moveToken !== token) setTimeout(() => { if (G === sess) maybeContinue(); }, 50);
   }
 }
+/* 保險：輪到這台移動卻沒在動（例如手機鎖螢幕又打開），每 2 秒檢查一次，接著走 */
+const moveWatchdog = setInterval(() => {
+  if (!G || App.screen !== 'game' || G.moving || G.rolling) return;
+  const s = G.state;
+  if (s.phase === 'move' && s.move && !s.move.done && canAct(s.move.player)) maybeContinue();
+}, 2000);
 function doBuy(id) {
   if (!G || G.state.phase !== 'buy' || !G.state.buy || !canAct(G.state.buy.player)) return;
   const sess = G, prev = sess.state.buySeq || 0;
