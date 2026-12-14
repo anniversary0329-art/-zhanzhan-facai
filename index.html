@@ -978,7 +978,7 @@ const JAPAN_PATH = "M142.4,1420.0L143.8,1425.4L141.8,1427.1L138.1,1435.6L135.5,1
    站站發財 — 鐵路大富翁
    功能 1：地圖、擲骰移動、岔路選方向、月份推進、公用槽多人輪流
    ===================================================================== */
-const APP_VERSION = '3.2.1';
+const APP_VERSION = '3.2.2';
 const APP_STAGE = '功能 25：房間代碼';
 const DATA_FILE = '遊戲資料.xlsx';
 // 雲端資料庫網址（Firebase 即時資料庫）；開始畫面的「雲端資料庫網址」可以改，改的會記在這台
@@ -7345,6 +7345,7 @@ const Lobby = {
           const id = await App.store.createGame(gname, gdata, st);
           pref.set('lastNames', finalNames); pref.set('lastCount', count); pref.set('lastCpus', finalCpus);
           sessionStorage.setItem('zzfc:seat:' + id, seat);
+          if (App.store.kind === 'cloud') pref.set('seat:' + id, seat);
           closeModal();
           await enterGame(id);
         } catch (e) { btn.disabled = false; btn.textContent = '建立並進入'; toast('建立失敗：' + errMsg(e), 'err', 5000); }
@@ -7395,7 +7396,7 @@ async function enterGame(id) {
   MapView.resize();
   MapView.setFollow(true);
   MapView.fitAll(false);
-  const saved = sessionStorage.getItem('zzfc:seat:' + id);
+  const saved = sessionStorage.getItem('zzfc:seat:' + id) ?? (App.store.kind === 'cloud' ? pref.get('seat:' + id, null) : null);
   if (App.store.kind === 'local') applySeat('all');
   else if (saved != null) applySeat(saved);
   else if (st.players.every(p => p.cpu)) applySeat('watch'); // 全部都是電腦：直接觀戰
@@ -7432,6 +7433,7 @@ function applySeat(v) {
   else if (v === 'watch' || v == null) { G.seatMode = 'watch'; G.seat = -1; }
   else { const n = parseInt(v, 10); if (n >= 0 && n < G.state.players.length && !G.state.players[n].cpu) { G.seatMode = 'seat'; G.seat = n; } else { G.seatMode = 'watch'; G.seat = -1; } }
   sessionStorage.setItem('zzfc:seat:' + G.id, G.seatMode === 'seat' ? String(G.seat) : G.seatMode);
+  if (G.store.kind === 'cloud') pref.set('seat:' + G.id, G.seatMode === 'seat' ? String(G.seat) : G.seatMode);
 }
 function seatLabel() {
   if (!G) return '';
@@ -8475,7 +8477,7 @@ function renderAct() {
       html += curseNote(s.turn, mine) + blockNote(s.turn, mine);
       if (mine) html += `<button class="btn primary roll" data-act="roll" ${G.rolling ? 'disabled' : ''}>🎲 擲骰子${nd > 1 ? `（${nd} 顆）` : ''}${p.slow ? '・點數減半' : ''}</button><div class="hint">也可以按空白鍵</div>` + handHtml(s.turn, true);
       else {
-        html += p.cpu ? `<div class="wait cpu"><span class="spin">🤖</span> ${esc(p.name)} 正在想要不要用卡片…</div>` : `<div class="wait"><span class="spin">⏳</span> 等待 ${esc(p.name)} 擲骰子…</div>`;
+        html += p.cpu ? `<div class="wait cpu"><span class="spin">🤖</span> ${esc(p.name)} 正在想要不要用卡片…</div>` : `<div class="wait"><span class="spin">⏳</span> 等待 ${esc(p.name)} 擲骰子…</div>${G.store.shared && G.seatMode !== 'all' ? `<button class="btn" data-act="seat" style="width:100%">我就是 ${esc(p.name)}？按這裡換成我來玩</button>` : ''}`;
         if (G.seatMode === 'seat') html += handHtml(G.seat, false);
         else if (p.cpu && Rules.hand(s, s.turn).length) html += handHtml(s.turn, false);
       }
@@ -8535,6 +8537,7 @@ function renderAct() {
     const a = b.dataset.act;
     if (a === 'roll') doRoll();
     if (a === 'lobby') leaveGame();
+    if (a === 'seat') openSeatModal();
     if (a === 'result') showResults(false);
     if (a === 'skipbuy') confirmTap(b, '再按一次：確定不買、結束回合', doSkipBuy);
     if (a === 'speed') { Speed.fast = !Speed.fast; MapView.applyAnim(); Cpu.touch(); renderAct(); toast(Speed.fast ? '⏩ 快轉：不播動畫，電腦玩家會很快玩完' : '▶ 回到一般速度'); }
