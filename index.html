@@ -978,7 +978,7 @@ const JAPAN_PATH = "M142.4,1420.0L143.8,1425.4L141.8,1427.1L138.1,1435.6L135.5,1
    站站發財 — 鐵路大富翁
    功能 1：地圖、擲骰移動、岔路選方向、月份推進、公用槽多人輪流
    ===================================================================== */
-const APP_VERSION = '3.2.2';
+const APP_VERSION = '3.2.3';
 const APP_STAGE = '功能 25：房間代碼';
 const DATA_FILE = '遊戲資料.xlsx';
 // 雲端資料庫網址（Firebase 即時資料庫）；開始畫面的「雲端資料庫網址」可以改，改的會記在這台
@@ -4978,7 +4978,7 @@ const Rules = {
     if (p.cash >= 0 || !Rules.ownedBy(s, data, i).length) return false;
     s.phase = 'sell';
     s.sell = { player: i, need: -p.cash, count: 0 };
-    Rules.log(s, `💸 ${p.name} 錢不夠，還差 ${fmtMoney(-p.cash)}，要先賣物件補足${Rules.hand(s, i).length && (data.cards || []).length ? '（也可以賣卡片）' : ''}`, 'sell');
+    Rules.log(s, `💸 ${p.name} 錢不夠，還差 ${fmtMoney(-p.cash)}，可以賣物件補足${Rules.hand(s, i).length && (data.cards || []).length ? '（也可以賣卡片）' : ''}，或不賣、記為負債`, 'sell');
     return true;
   },
   sellProp(s, data, id) {
@@ -4997,6 +4997,15 @@ const Rules = {
     Rules.log(s, `💸 ${p.name} 賣掉 ${pr.station}「${pr.name}」（買價 ${fmtMoney(pr.price)}），拿回 ${fmtMoney(refund)}${wasMono ? `，失去 ${pr.station} 的獨占` : ''}`, 'sell');
     if (p.cash >= 0) { Rules.log(s, `${p.name} 補足了，現金剩 ${fmtMoney(p.cash)}`); Rules.endSell(s, data); }
     else if (!Rules.ownedBy(s, data, sl.player).length) { Rules.log(s, `${p.name} 的物件都賣光了，還差 ${fmtMoney(-p.cash)}，記為負債`, 'minus'); Rules.endSell(s, data); }
+    return true;
+  },
+  // 不賣（或賣了一些就不賣了）：還差的錢記為負債，回合結束
+  skipSell(s, data) {
+    const sl = s.sell;
+    if (s.phase !== 'sell' || !sl) return false;
+    const p = s.players[sl.player];
+    Rules.log(s, `${p.name} ${sl.count ? '不再賣了' : '決定不賣'}，還差 ${fmtMoney(Math.max(0, -p.cash))} 記為負債`, 'minus');
+    Rules.endSell(s, data);
     return true;
   },
   endSell(s, data) {
@@ -6692,7 +6701,7 @@ const FX = {
     const plus = ev.kind === 'plus';
     const main = (plus ? '+' : '−') + fmtMoney(ev.amount);
     let sub = '';
-    if (ev.after < 0) sub = ev.willSell ? '錢不夠！要賣物件' : `負債 ${fmtMoney(-ev.after)}`;
+    if (ev.after < 0) sub = ev.willSell ? '錢不夠！賣物件或記負債' : `負債 ${fmtMoney(-ev.after)}`;
     else if (ev.before < 0) sub = '還清負債！';
     flashCash(ev.player, plus ? 'plus' : 'minus');
     if (quiet()) return Promise.resolve();
@@ -7908,6 +7917,15 @@ function doSell(id) {
   if (ev && ev.seq > prev) { sess.sellSeqShown = ev.seq; FX.sell(ev); }
   if (sess.state.phase !== 'sell') focusCurrent(true);
 }
+function doSkipSell() {
+  if (!G || G.state.phase !== 'sell' || !G.state.sell || !canAct(G.state.sell.player)) return;
+  const sess = G;
+  let ok = false;
+  mutate(x => { ok = Rules.skipSell(x, sess.data); });
+  if (!ok) return;
+  flush();
+  focusCurrent(true);
+}
 const mySeats = () => (!G ? [] : G.seatMode === 'all' ? G.state.players.map((_, i) => i).filter(i => !isCpuP(i)) : G.seatMode === 'seat' && !isCpuP(G.seat) ? [G.seat] : []);
 function doAck(seats) {
   if (!G || G.state.phase !== 'settle' || !G.state.settle || !seats.length) return;
@@ -8495,7 +8513,7 @@ function renderAct() {
     } else if (s.phase === 'sell' && s.sell) {
       const sl = s.sell, sp = s.players[sl.player], set = G.data.settings;
       html += `<div class="sell-head">💸 錢不夠！還差 <b>${fmtMoney(Math.max(0, -sp.cash))}</b></div>
-        <div class="muted" style="font-size:12px;margin:2px 0 8px">要先賣物件補足，賣價是買價的 ${set.sellPct}%${mine ? '。選一個賣：' : ''}</div><div class="buy-list">`
+        <div class="muted" style="font-size:12px;margin:2px 0 8px">可以賣物件補足（賣價是買價的 ${set.sellPct}%），也可以不賣、把還差的錢記為負債${mine ? '。選一個賣，或按最下面的「不賣」：' : ''}</div><div class="buy-list">`
         + Rules.ownedBy(s, G.data, sl.player).map(pr => {
           const mono = Rules.monoOwner(s, G.data, pr.station) === sl.player;
           return `<div class="buy-row"><div class="bl"><div class="bn">${propName(pr)}<span class="muted" style="font-weight:400">・${esc(pr.station)}</span></div>
@@ -8510,7 +8528,8 @@ function renderAct() {
             <div class="br">${mine ? `<button class="btn danger small" data-sellcard="${esc(n)}">賣</button>` : ''}</div></div>`;
         }).join('') + '</div>';
       }
-      if (!mine) html += `<div class="wait"><span class="spin">${sp.cpu ? '🤖' : '💸'}</span> ${esc(sp.name)} 正在挑要賣的東西…</div>`;
+      html += mine ? `<button class="btn" data-act="skipsell" style="width:100%;margin-top:8px">${sl.count ? '不再賣了' : '不賣'}，還差的 ${fmtMoney(Math.max(0, -sp.cash))} 記為負債</button>`
+        : `<div class="wait"><span class="spin">${sp.cpu ? '🤖' : '💸'}</span> ${esc(sp.name)} 正在想要賣什麼…</div>`;
     } else if (s.phase === 'buy' && s.buy) {
       const b = s.buy, bp = s.players[b.player], set = G.data.settings;
       html += `<div class="buy-head">🏠 <b>${esc(b.station)}</b> 的物件<span class="muted">${set.maxBuy > 1 ? `一次最多買 ${set.maxBuy} 個` : '一次只能買 1 個'}${b.count ? `（已買 ${b.count}）` : ''}</span></div>
@@ -8540,6 +8559,7 @@ function renderAct() {
     if (a === 'seat') openSeatModal();
     if (a === 'result') showResults(false);
     if (a === 'skipbuy') confirmTap(b, '再按一次：確定不買、結束回合', doSkipBuy);
+    if (a === 'skipsell') confirmTap(b, '再按一次：確定不賣、記為負債', doSkipSell);
     if (a === 'speed') { Speed.fast = !Speed.fast; MapView.applyAnim(); Cpu.touch(); renderAct(); toast(Speed.fast ? '⏩ 快轉：不播動畫，電腦玩家會很快玩完' : '▶ 回到一般速度'); }
   });
   $$('[data-choice]', el).forEach(b => b.onclick = () => choose(b.dataset.choice));
@@ -8703,7 +8723,7 @@ function openHelp() {
     <p><b>地圖：</b>滑鼠滾輪縮放、按住拖曳移動。「全圖」看整個日本，「跟隨」讓鏡頭跟著目前的玩家（鏡頭會拉近到畫面裡還看得到海的程度；放大最多也到那裡，比例可在 Excel「設定」的「鏡頭看得到海」調）。點車站可以看它和哪些站相連。每一站旁邊都有當地的地標、名產或活動，海上和山裡還有富士山、漩渦、流冰、日出、夕陽等地景，有些會動；東京和箱根之間有大學生在跑箱根驛傳（往路 5 區、復路 5 區，在中繼所換人接棒）（鏡頭拉近才看得到，滑鼠移上去看名稱；Excel「地標」「地景」工作表可以換樣式、顏色、位置）。地圖上的樹木、花草、稻田和地標會跟著季節變：櫻花從沖繩 1 月一路開到北海道 5 月、紅葉從北海道 10 月紅到九州 11 月，北邊和山區冬天積雪、富士山冬天白頭（各地的月份在 Excel「四季」工作表）；有些地標也跟著季節變，例如祭典只在祭典的月份熱鬧、黑部大壩只在夏秋放水、立山的雪牆只在春天（在 Excel 地標的「四季」「最佳月份」欄）；畫面上方月份旁邊的小圖是現在的季節。電腦跑起來卡卡的話，按左上角「動畫」關掉動畫。站名太擠時會自動換邊或先藏起來，放大地圖（或滑鼠移到車站上）就看得到。沖繩、宮古、八重山離九州很遠，地圖上整群往九州挪近了（從指宿坐船過去）。</p>
     <p><b>時間：</b>每一輪大家各走一次＝1 個月，${yearRangeText(G ? G.state.startMonth : 1)}。年數走完遊戲就結束。</p>
     <p><b>決算：</b>每年最後一個月（${G ? lastMonthOf(G.state.startMonth) : 12} 月）月底發放物件收益，獨占的站收益加倍，有負債會先拿來還。會跳出決算表，大家都按「繼續」才往下玩；有人不在位子上，可以按「幫還沒按的人按」。</p>
-    <p><b>付不出錢：</b>被扣錢扣到不夠時，要先賣物件補足（自己挑，拿回買價的一半，賣掉的物件別人可以再買）；物件都賣光了還不夠，才記為負債，不會出局。</p>
+    <p><b>付不出錢：</b>被扣錢扣到不夠時，可以賣物件補足（自己挑，拿回買價的一半，賣掉的物件別人可以再買），也可以不賣、把還差的錢記為負債；負債不會出局，之後拿到的錢會先還負債。電腦玩家會先賣物件。</p>
     <p><b>多台電腦：</b>每台電腦選自己的名字（右下角「換人」可以改）。有人不在時，可以用「換人」幫他操作。</p>
     <p><b>車站：</b>停在<span style="color:#2f7fe0;font-weight:700">加錢站</span>拿錢、停在<span style="color:#e2484d;font-weight:700">扣錢站</span>被扣錢（只算停下的那一站，經過不算）。金額每一站都一樣，每過一年會增加，今年的金額寫在畫面上方。錢不夠就變成負債（不會出局），之後拿到的錢會先還負債。</p>
     <p><b>目的地：</b>畫面上方和地圖上的旗子🏁就是目的地。走的途中<b>經過就算抵達</b>，第一個到的人拿獎金，剩下的步數照走；走完後抽下一個目的地。獎金看距離：離上一個目的地越遠越多，每過一年也會增加。玩家欄的「🏁 7 站」是離目的地還有幾站，岔路的按鈕也會寫出往哪邊比較近。</p>
