@@ -346,6 +346,14 @@ pre.diag { background: #f6f2e8; padding: 12px; border-radius: 10px; font-size: 1
 .buy-row .br { flex-shrink: 0; }
 .buy-row .owned { font-size: 12px; font-weight: 800; color: #fff; background: var(--c); border-radius: 6px; padding: 2px 7px; }
 .buy-row .nobuy { font-size: 12px; color: #a0a4ab; }
+.buy-row .rented { color: var(--c); font-weight: 800; }
+.btn.rent-open { width: 100%; margin-top: 8px; }
+.rent-info { font-size: 13px; color: var(--muted); margin: 0 0 8px; line-height: 1.5; }
+.rent-ctl { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin-bottom: 8px; font-size: 13px; }
+.rent-ctl select { font-size: 14px; padding: 4px 6px; border-radius: 8px; border: 1px solid var(--line); background: #fff; }
+.rent-list { max-height: min(55vh, 520px); overflow-y: auto; padding-right: 2px; }
+.rent-list .net { color: #2e7d32; font-weight: 800; }
+.rent-more { width: 100%; margin-top: 6px; }
 .buy-tip { margin-top: 8px; font-size: 12px; color: #8a5a00; background: #fff3cd; border-radius: 8px; padding: 5px 9px; }
 .pl { cursor: pointer; flex-wrap: wrap; }
 .pl:hover { background: #fbf7ee; }
@@ -978,7 +986,7 @@ const JAPAN_PATH = "M142.4,1420.0L143.8,1425.4L141.8,1427.1L138.1,1435.6L135.5,1
    站站發財 — 鐵路大富翁
    功能 1：地圖、擲骰移動、岔路選方向、月份推進、公用槽多人輪流
    ===================================================================== */
-const APP_VERSION = '3.2.3';
+const APP_VERSION = '3.3';
 const APP_STAGE = '功能 25：房間代碼';
 const DATA_FILE = '遊戲資料.xlsx';
 // 雲端資料庫網址（Firebase 即時資料庫）；開始畫面的「雲端資料庫網址」可以改，改的會記在這台
@@ -1172,7 +1180,7 @@ const SETTING_DEFAULTS = {
   moveMs: 250, syncSec: 1, yearOptions: [1, 3, 5, 10], defaultYears: 3,
   plusBase: 1000, minusBase: 800, growthPct: 20,
   destBase: 3000, destPerStation: 500, destMinDist: 5, destGrowthPct: 20,
-  maxBuy: 1, monoMult: 2, sellPct: 50, handMax: 10, useMax: 3,
+  maxBuy: 1, monoMult: 2, sellPct: 50, rentPct: 80, rentMax: 3, handMax: 10, useMax: 3,
   curseChance: 40, curseEvery: 3, curseStay: 3, curseMoney: 1000, eventChance: 40,
   cpuThinkMs: 800, cpuTakeoverSec: 10, seaPct: 10, superCount: 0, mapScale: 1.5, ekidenSec: 30, vegDensity: 100,
 };
@@ -3989,6 +3997,8 @@ function buildGameData(book, info) {
     destGrowthPct: num('獎金每年增加', 20, 0, 1000, false),
     maxBuy: num('每次最多買幾個', 1, 1, 10, true),
     monoMult: num('獨占收益倍率', 2, 1, 10, false),
+    rentPct: num('租金比例', 80, 0, 100, false),
+    rentMax: num('每回合最多租幾個', 3, 0, 50, true),
     sellPct: num('賣出比例', 50, 0, 100, false),
     handMax: num('手牌上限', 10, 1, 30, true),
     useMax: num('每回合用卡上限', 3, 1, 10, true),
@@ -4767,8 +4777,9 @@ const Rules = {
     const value = mine.reduce((a, p) => a + Rules.priceOf(s, data, p), 0);
     const income = mine.reduce((a, p) => a + Rules.propIncome(s, data, p), 0);
     const monos = [...new Set(mine.map(p => p.station))].filter(st => Rules.monoOwner(s, data, st) === i);
-    const cash = s.players[i].cash;
-    return { cash, value, total: cash + value, count: mine.length, income, monos, props: mine };
+    const cash = s.players[i].cash, rented = Rules.rentedBy(s, data, i);
+    const rentInc = rented.reduce((a, p) => a + Rules.baseIncome(p), 0), rentCost = rented.reduce((a, p) => a + Rules.rentOf(data, p), 0);
+    return { cash, value, total: cash + value, count: mine.length, income, monos, props: mine, rented, rentInc, rentCost };
   },
   // 停在物件站：有可以買的物件才進入挑選
   startBuy(s, data, i, station) {
@@ -4796,6 +4807,12 @@ const Rules = {
     p.cash -= price;
     s.owners[id] = b.player;
     b.count += 1;
+    const rt = Rules.renter(s, id);
+    if (rt >= 0) {
+      delete s.rents[id];
+      if (rt === b.player) Rules.log(s, `🔑 ${p.name} 把租的 ${b.station}「${prop.name}」改成買下`, 'rent');
+      else Rules.log(s, `🔑 銀行把 ${s.players[rt].name} 租的 ${b.station}「${prop.name}」收回（被 ${p.name} 買走）`, 'rent');
+    }
     const mono = Rules.monoOwner(s, data, b.station) === b.player;
     s.buySeq = (s.buySeq || 0) + 1;
     s.buyEvt = { seq: s.buySeq, player: b.player, station: b.station, id, name: prop.name, price, mono };
@@ -4811,6 +4828,39 @@ const Rules = {
     if (skipped && b && !b.count) Rules.log(s, `${s.players[b.player].name} 沒有買物件`);
     s.buy = null;
     Rules.endTurn(s, data);
+  },
+  // ---- 向銀行租物件：付年租金就能領這個物件的收益；不算資產、不算獨占；有人買下就收回 ----
+  renter(s, id) { return s.rents && s.rents[id] !== undefined ? s.rents[id] : -1; },
+  baseIncome(pr) { return round10(pr.price * (Number(pr.yield) || 0) / 100); },
+  rentOf(data, pr) { return round10(Rules.baseIncome(pr) * (Number(normSettings(data.settings).rentPct) || 0) / 100); },
+  rentedBy(s, data, i) { return (data.props || []).filter(pr => Rules.renter(s, pr.id) === i); },
+  rentCount(s) { const k = `${s.round}:${s.turn}`; return s.rentTurn && s.rentTurn.k === k ? s.rentTurn.n : 0; },
+  // 能不能租（回傳原因，空字串＝可以）：輪到自己、擲骰子之前，任何沒人買、沒人租的物件
+  rentReason(s, data, i, id) {
+    const set = normSettings(data.settings), p = s.players[i];
+    const pr = (data.props || []).find(x => x.id === id);
+    if (!pr || !p) return '找不到這個物件';
+    if (s.phase !== 'roll' || s.turn !== i) return '輪到自己、擲骰子之前才能租';
+    if (Rules.owner(s, id) >= 0) return '已經被買走了';
+    const r = Rules.renter(s, id);
+    if (r >= 0) return r === i ? '你已經租了' : `${s.players[r].name} 租走了`;
+    if (Rules.baseIncome(pr) <= 0) return '這個物件沒有收益';
+    if (set.rentMax > 0 && Rules.rentCount(s) >= set.rentMax) return `每回合最多租 ${set.rentMax} 個`;
+    if (p.cash < Rules.rentOf(data, pr)) return '錢不夠';
+    return '';
+  },
+  rent(s, data, i, id) {
+    if (Rules.rentReason(s, data, i, id)) return false;
+    const pr = data.props.find(x => x.id === id), p = s.players[i], cost = Rules.rentOf(data, pr);
+    p.cash -= cost;
+    s.rents = s.rents || {};
+    s.rents[id] = i;
+    const k = `${s.round}:${s.turn}`;
+    s.rentTurn = { k, n: Rules.rentCount(s) + 1 };
+    s.rentSeq = (s.rentSeq || 0) + 1;
+    s.rentEvt = { seq: s.rentSeq, player: i, station: pr.station, id, name: pr.name, cost };
+    Rules.log(s, `🔑 ${p.name} 向銀行租下 ${pr.station}「${pr.name}」（年租 ${fmtMoney(cost)}，每年收益 ${fmtMoney(Rules.baseIncome(pr))}）`, 'rent');
+    return true;
   },
   // 經過目的地：第一個到的人拿獎金（剩下的步數照走）
   arrive(s, data) {
@@ -4943,13 +4993,27 @@ const Rules = {
       let base = 0, income = 0;
       mine.forEach(pr => { base += round10(pr.price * (Number(pr.yield) || 0) / 100); income += Rules.propIncome(s, data, pr); });
       const monos = [...new Set(mine.map(pr => pr.station))].filter(stn => Rules.monoOwner(s, data, stn) === i).length;
+      const rented = Rules.rentedBy(s, data, i), rentInc = rented.reduce((a, pr) => a + Rules.baseIncome(pr), 0);
       const before = p.cash;
-      p.cash = before + income;
-      let t = `💰 ${p.name} 收益 ${fmtMoney(income)}`;
+      p.cash = before + income + rentInc;
+      let t = `💰 ${p.name} 收益 ${fmtMoney(income + rentInc)}`;
       if (income > base) t += `（含獨占加倍 ${fmtMoney(income - base)}）`;
+      if (rentInc) t += `（含租的 ${rented.length} 個 ${fmtMoney(rentInc)}）`;
       if (before < 0) t += p.cash >= 0 ? '，還清負債' : `，負債剩 ${fmtMoney(-p.cash)}`;
       Rules.log(s, t, 'settle');
-      return { player: i, count: mine.length, monos, base, bonus: income - base, income, before, after: p.cash };
+      // 續租：自動付下一年租金（先留最划算的）；錢不夠付就退租，不會變成負債。最後一年不用再付
+      let rentPaid = 0, rentKept = rented.length;
+      const dropped = [];
+      if (!last && rented.length) {
+        rented.slice().sort((a, b) => (Rules.baseIncome(b) - Rules.rentOf(data, b)) - (Rules.baseIncome(a) - Rules.rentOf(data, a))).forEach(pr => {
+          const c = Rules.rentOf(data, pr);
+          if (p.cash >= c) { p.cash -= c; rentPaid += c; }
+          else { delete s.rents[pr.id]; dropped.push(pr); rentKept -= 1; }
+        });
+        if (rentPaid) Rules.log(s, `🔑 ${p.name} 續租 ${rentKept} 個物件，付明年租金 ${fmtMoney(rentPaid)}`, 'rent');
+        if (dropped.length) Rules.log(s, `🔑 ${p.name} 錢不夠付租金，退租 ${dropped.map(pr => `${pr.station}「${pr.name}」`).join('、')}`, 'rent');
+      }
+      return { player: i, count: mine.length, monos, base, bonus: income - base, income, rentN: rented.length, rentInc, rentPaid, rentDrop: dropped.length, before, after: p.cash };
     });
     s.settleSeq = (s.settleSeq || 0) + 1;
     s.settle = { seq: s.settleSeq, year, month: Rules.lastMonth(s), rows, ack: s.players.map(() => false), last: !!last };
@@ -5632,6 +5696,22 @@ const Brain = {
       if (v > bv) { bv = v; best = pr; }
     }
     return best ? best.id : null;
+  },
+  // 擲骰子之前：要不要向銀行租物件（null＝不租）。租金固定是收益的一定比例，所以挑淨賺最多、又留得住錢的
+  rent(s, data, i, rnd) {
+    const lv = Brain.lv(s, i), p = s.players[i], set = normSettings(data.settings);
+    if (!(data.props || []).length || (set.rentMax > 0 && Rules.rentCount(s) >= set.rentMax) || p.cash <= 0) return null;
+    const minus = Rules.stationMoney(s, set, '扣錢') || 0;
+    // 留錢：應付扣錢站、衰神，還要留錢停在物件站時買物件（買下的才算資產）
+    let reserve = lv === 'easy' ? minus : lv === 'hard' ? minus * Brain.tune.reserve + set.startCash * 0.3 * Brain.ym(s, data) : minus * 2 + set.startCash * 0.4 * Brain.ym(s, data);
+    if (lv !== 'easy' && Rules.curseOf(s, i)) reserve += Math.round(set.curseMoney * Brain.ym(s, data));
+    const ok = (data.props || []).filter(pr => Rules.owner(s, pr.id) < 0 && Rules.renter(s, pr.id) < 0 && Rules.baseIncome(pr) > 0 && p.cash - Rules.rentOf(data, pr) >= reserve);
+    if (!ok.length) return null;
+    if (lv === 'easy') return rnd() < 0.3 ? ok[Math.floor(rnd() * ok.length)].id : null;
+    const net = pr => Rules.baseIncome(pr) - Rules.rentOf(data, pr);
+    // 困難：別人比較少去的貴物件比較不會被買走，同樣淨賺時挑買價高的
+    ok.sort((a, b) => net(b) - net(a) || (lv === 'hard' ? b.price - a.price : 0));
+    return ok[0].id;
   },
   // 錢不夠要賣東西：先賣卡片（卡片不算資產），再賣物件
   sell(s, data, i, rnd) {
@@ -6493,7 +6573,11 @@ const MapView = {
     const s = G.state;
     for (const g of this.stEls) {
       if (!g._cols) continue;
-      g._cols.forEach(r => { const o = Rules.owner(s, r.getAttribute('data-pid')); r.style.fill = o >= 0 && s.players[o] ? s.players[o].color : 'transparent'; });
+      g._cols.forEach(r => {
+        const id = r.getAttribute('data-pid'), o = Rules.owner(s, id), t = o >= 0 ? -1 : Rules.renter(s, id), w = o >= 0 ? o : t; // 租的：淡色
+        r.style.fill = w >= 0 && s.players[w] ? s.players[w].color : 'transparent';
+        r.style.fillOpacity = t >= 0 ? '0.38' : '';
+      });
       const mo = Rules.monoOwner(s, G.data, g.getAttribute('data-st'));
       g.classList.toggle('mono', mo >= 0);
       if (mo >= 0) g.style.setProperty('--mc', s.players[mo].color);
@@ -6618,7 +6702,7 @@ const MapView = {
       + (G && (st.type === '加錢' || st.type === '扣錢')
         ? `<div>${st.type === '加錢' ? '停下拿到' : '停下被扣'} <b>${fmtMoney(Rules.stationMoney(G.state, G.data.settings, st.type))}</b>（第 ${Rules.year(G.state)} 年）</div>` : '')
       + (here.length ? `<div>在這裡：${here.map(esc).join('、')}</div>` : '')
-      + (G ? propsAt(G.data, name).map(pr => { const o = Rules.owner(G.state, pr.id); return `<div class="tip-prop"><span>${propName(pr)}</span><span class="muted">${Rules.priceOf(G.state, G.data, pr) !== pr.price ? `<s>${fmtMoney(pr.price)}</s> ` : ''}${fmtMoney(Rules.priceOf(G.state, G.data, pr))}・${pr.yield}%</span><span class="tip-own" style="color:${o >= 0 ? G.state.players[o].color : '#9aa0a6'}">${o >= 0 ? esc(G.state.players[o].name) : '未售出'}</span></div>`; }).join('') : '');
+      + (G ? propsAt(G.data, name).map(pr => { const o = Rules.owner(G.state, pr.id), t = o >= 0 ? -1 : Rules.renter(G.state, pr.id); return `<div class="tip-prop"><span>${propName(pr)}</span><span class="muted">${Rules.priceOf(G.state, G.data, pr) !== pr.price ? `<s>${fmtMoney(pr.price)}</s> ` : ''}${fmtMoney(Rules.priceOf(G.state, G.data, pr))}・${pr.yield}%</span><span class="tip-own" style="color:${o >= 0 ? G.state.players[o].color : t >= 0 ? G.state.players[t].color : '#9aa0a6'}">${o >= 0 ? esc(G.state.players[o].name) : t >= 0 ? `🔑 ${esc(G.state.players[t].name)} 租` : '未售出'}</span></div>`; }).join('') : '');
     tip.style.left = sx + 'px';
     tip.style.top = sy + 'px';
     tip.classList.remove('hidden');
@@ -7740,6 +7824,8 @@ const Cpu = {
     if (s.phase === 'roll' && isCpuP(s.turn)) {
       const key = `${s.round}:${s.turn}`;
       if (this.mood[key] === undefined) this.mood = { [key]: rnd01() < 0.2 };
+      const rid = stuck ? null : Brain.rent(s, data, s.turn, rnd01);
+      if (rid) return () => doRent(rid);
       const a = stuck ? { type: 'roll' } : Brain.preRoll(s, data, sess.graph, s.turn, rnd01, this.mood[key]);
       if (a.type === 'use') return () => doUseCard(a.card, a.arg);
       if (a.type === 'sellcard' && a.card) return () => doSellCard(a.card);
@@ -7954,12 +8040,12 @@ function renderSettle() {
   const sig = JSON.stringify([st.seq, st.ack, mine]);
   if (App.modalKind === 'settle' && App.settleSig === sig) return;
   const html = `<h2>💰 第 ${st.year} 年決算（${st.month} 月底）</h2>
-    <table class="settle-t"><thead><tr><th>玩家</th><th>物件</th><th>收益</th><th>獨占加倍</th><th>現金（決算前 → 決算後）</th><th>總資產</th></tr></thead><tbody>
+    <table class="settle-t"><thead><tr><th>玩家</th><th>物件</th><th>收益</th><th>獨占加倍</th>${st.rows.some(r => r.rentN) ? '<th>🔑 租的</th>' : ''}<th>現金（決算前 → 決算後）</th><th>總資產</th></tr></thead><tbody>
     ${st.rows.map(r => {
       const p = s.players[r.player], a = Rules.assets(s, G.data, r.player);
       return `<tr><td class="who"><span class="pin" style="--c:${p.color}">${esc(playerMark(r.player))}</span>${esc(p.name)}</td>
         <td>${r.count} 個${r.monos ? `<div class="sm">👑 獨占 ${r.monos} 站</div>` : ''}</td>
-        <td class="num">+${fmtMoney(r.base)}</td><td class="num">${r.bonus ? '+' + fmtMoney(r.bonus) : '—'}</td>
+        <td class="num">+${fmtMoney(r.base)}</td><td class="num">${r.bonus ? '+' + fmtMoney(r.bonus) : '—'}</td>${st.rows.some(x => x.rentN) ? `<td class="num">${r.rentN ? `+${fmtMoney(r.rentInc)}<div class="sm">${r.rentN} 個${r.rentPaid ? `・付明年租金 −${fmtMoney(r.rentPaid)}` : ''}${r.rentDrop ? `<span class="err">・退租 ${r.rentDrop} 個</span>` : ''}</div>` : '—'}</td>` : ''}
         <td class="num">${cashText(r.before)} → <b>${cashText(r.after)}</b>${r.before < 0 ? `<div class="sm ${r.after >= 0 ? 'ok' : 'err'}">${r.after >= 0 ? '還清負債' : '還有負債'}</div>` : ''}</td>
         <td class="num"><b>${fmtMoney(a.total)}</b></td></tr>`;
     }).join('')}</tbody></table>
@@ -8455,6 +8541,7 @@ function renderAll() {
   MapView.updateTokens();
   checkOver();
   if (G.trainPicker) G.trainPicker.repaint();
+  if (App.modalKind === 'rent' && App.rentRepaint) App.rentRepaint();
   if (G.trainPending && Object.keys(G.trainPending).length) setTimeout(applyPendingTrain, 0);
 }
 // 遊戲一結束（不管是自己按的還是別台傳來的）就跳出結果畫面，每個對局只自動跳一次
@@ -8493,7 +8580,7 @@ function renderAct() {
     if (s.phase === 'roll') {
       const nd = Rules.diceFor(s, G.data);
       html += curseNote(s.turn, mine) + blockNote(s.turn, mine);
-      if (mine) html += `<button class="btn primary roll" data-act="roll" ${G.rolling ? 'disabled' : ''}>🎲 擲骰子${nd > 1 ? `（${nd} 顆）` : ''}${p.slow ? '・點數減半' : ''}</button><div class="hint">也可以按空白鍵</div>` + handHtml(s.turn, true);
+      if (mine) html += `<button class="btn primary roll" data-act="roll" ${G.rolling ? 'disabled' : ''}>🎲 擲骰子${nd > 1 ? `（${nd} 顆）` : ''}${p.slow ? '・點數減半' : ''}</button><div class="hint">也可以按空白鍵</div>` + rentBtnHtml(s.turn) + handHtml(s.turn, true);
       else {
         html += p.cpu ? `<div class="wait cpu"><span class="spin">🤖</span> ${esc(p.name)} 正在想要不要用卡片…</div>` : `<div class="wait"><span class="spin">⏳</span> 等待 ${esc(p.name)} 擲骰子…</div>${G.store.shared && G.seatMode !== 'all' ? `<button class="btn" data-act="seat" style="width:100%">我就是 ${esc(p.name)}？按這裡換成我來玩</button>` : ''}`;
         if (G.seatMode === 'seat') html += handHtml(G.seat, false);
@@ -8540,7 +8627,7 @@ function renderAct() {
           if (o >= 0) right = `<span class="owned" style="--c:${s.players[o].color}">${esc(s.players[o].name)}</span>`;
           else if (!mine) right = `<span class="muted">${can ? '可以買' : '買不起'}</span>`;
           else right = can ? `<button class="btn primary small" data-buy="${esc(pr.id)}">買</button>` : '<span class="nobuy">買不起</span>';
-          return `<div class="buy-row ${o >= 0 ? 'is-owned' : ''}"><div class="bl"><div class="bn">${propName(pr)}</div><div class="bm">${now !== pr.price ? `<s>${fmtMoney(pr.price)}</s> <b class="sale">${fmtMoney(now)}</b>` : fmtMoney(pr.price)}・收益率 ${pr.yield}%・每年 ${fmtMoney(Rules.propIncome(s, G.data, pr))}</div></div><div class="br">${right}</div></div>`;
+          return `<div class="buy-row ${o >= 0 ? 'is-owned' : ''}"><div class="bl"><div class="bn">${propName(pr)}</div><div class="bm">${now !== pr.price ? `<s>${fmtMoney(pr.price)}</s> <b class="sale">${fmtMoney(now)}</b>` : fmtMoney(pr.price)}・收益率 ${pr.yield}%・每年 ${fmtMoney(Rules.propIncome(s, G.data, pr))}${o < 0 && Rules.renter(s, pr.id) >= 0 ? `・<span class="rented" style="--c:${s.players[Rules.renter(s, pr.id)].color}">🔑 ${esc(s.players[Rules.renter(s, pr.id)].name)} 租中${Rules.renter(s, pr.id) !== b.player ? '，買下就收回' : ''}</span>` : ''}</div></div><div class="br">${right}</div></div>`;
         }).join('') + '</div>';
       const mo = Rules.monoOwner(s, G.data, b.station);
       if (mo < 0) {
@@ -8555,6 +8642,7 @@ function renderAct() {
   $$('[data-act]', el).forEach(b => b.onclick = () => {
     const a = b.dataset.act;
     if (a === 'roll') doRoll();
+    if (a === 'rent') openRentModal();
     if (a === 'lobby') leaveGame();
     if (a === 'seat') openSeatModal();
     if (a === 'result') showResults(false);
@@ -8567,6 +8655,76 @@ function renderAct() {
   $$('[data-sell]', el).forEach(b => b.onclick = () => doSell(b.dataset.sell));
   $$('[data-sellcard]', el).forEach(b => b.onclick = () => doSellCard(b.dataset.sellcard));
   $$('[data-card]', el).forEach(b => b.onclick = () => openCardModal(+b.dataset.owner, b.dataset.card));
+}
+/* ---------- 🏦 向銀行租物件（輪到自己、擲骰子之前） ---------- */
+function rentBtnHtml(i) {
+  if (!G || !(G.data.props || []).length) return '';
+  const set = normSettings(G.data.settings), n = Rules.rentCount(G.state), mine = Rules.rentedBy(G.state, G.data, i).length;
+  const full = set.rentMax > 0 && n >= set.rentMax;
+  return `<button class="btn rent-open" data-act="rent" ${G.rolling || full ? 'disabled' : ''}>🏦 向銀行租物件${full ? `（這回合已租 ${n} 個）` : set.rentMax > 0 ? `（這回合還能租 ${set.rentMax - n} 個）` : ''}</button>${mine ? `<div class="hint">你現在租了 ${mine} 個物件</div>` : ''}`;
+}
+function rentRegion(data, stn) {
+  if (!data._stRegion) { data._stRegion = {}; (data.stations || []).forEach(x => { data._stRegion[x.name] = x.region || ''; }); }
+  return data._stRegion[stn] || '';
+}
+function openRentModal() {
+  if (!G) return;
+  const sess = G, i = sess.state.turn;
+  if (sess.state.phase !== 'roll' || !canAct(i) || sess.rolling || sess.moving) return;
+  const ui = App.rentUI = App.rentUI || { region: '', sort: 'net', afford: true, limit: 40 };
+  ui.limit = 40;
+  const regions = [...new Set((sess.data.stations || []).filter(x => propsAt(sess.data, x.name).length).map(x => x.region || '').filter(Boolean))];
+  const paint = box => {
+    if (G !== sess) return;
+    const s = sess.state, data = sess.data, set = normSettings(data.settings), p = s.players[i];
+    if (s.phase !== 'roll' || s.turn !== i) { closeModal(); return; }
+    const scroll = ($('.rent-list', box) || {}).scrollTop || 0;
+    const left = set.rentMax > 0 ? Math.max(0, set.rentMax - Rules.rentCount(s)) : Infinity;
+    const net = pr => Rules.baseIncome(pr) - Rules.rentOf(data, pr);
+    let list = (data.props || []).filter(pr => Rules.owner(s, pr.id) < 0 && Rules.renter(s, pr.id) < 0 && Rules.baseIncome(pr) > 0);
+    const total = list.length;
+    if (ui.region) list = list.filter(pr => rentRegion(data, pr.station) === ui.region);
+    if (ui.afford) list = list.filter(pr => p.cash >= Rules.rentOf(data, pr));
+    const cmp = { net: (a, b) => net(b) - net(a), cheap: (a, b) => Rules.rentOf(data, a) - Rules.rentOf(data, b) || net(b) - net(a), price: (a, b) => b.price - a.price || net(b) - net(a) }[ui.sort] || (() => 0);
+    list.sort(cmp);
+    const shown = list.slice(0, ui.limit);
+    const mineN = Rules.rentedBy(s, data, i).length;
+    box.innerHTML = `<h2>🏦 向銀行租物件</h2>
+      <p class="rent-info">${esc(p.name)} 的現金：<b>${cashText(p.cash)}</b>・${left === Infinity ? '' : `這回合還能租 <b>${left}</b> 個・`}現在租了 <b>${mineN}</b> 個<br>
+      年租金＝每年收益的 ${set.rentPct}%。租下先付第一年，之後每年決算領全額收益、自動付下一年租金（錢不夠付就退租）。有人買下就收回、已付的租金不退；租的不算資產、不算獨占。</p>
+      <div class="rent-ctl">
+        <select data-k="region"><option value="">全部地區</option>${regions.map(r => `<option value="${esc(r)}" ${ui.region === r ? 'selected' : ''}>${esc(r)}</option>`).join('')}</select>
+        <select data-k="sort"><option value="net" ${ui.sort === 'net' ? 'selected' : ''}>每年淨賺多的在前</option><option value="price" ${ui.sort === 'price' ? 'selected' : ''}>買價高的在前</option><option value="cheap" ${ui.sort === 'cheap' ? 'selected' : ''}>租金便宜的在前</option></select>
+        <label><input type="checkbox" data-k="afford" ${ui.afford ? 'checked' : ''}> 只看租得起的</label>
+        <span class="muted">共 ${list.length} 個（沒人買、沒人租的有 ${total} 個）</span>
+      </div>
+      <div class="rent-list buy-list">${shown.map(pr => {
+        const c = Rules.rentOf(data, pr), can = p.cash >= c && left > 0;
+        return `<div class="buy-row"><div class="bl"><div class="bn">${propName(pr)}<span class="muted" style="font-weight:400">・${esc(pr.station)}${rentRegion(data, pr.station) ? `（${esc(rentRegion(data, pr.station))}）` : ''}</span></div>
+          <div class="bm">年租 <b>${fmtMoney(c)}</b>・每年收益 ${fmtMoney(Rules.baseIncome(pr))}・<span class="net">淨賺 ${fmtMoney(net(pr))}</span>・買價 ${fmtMoney(pr.price)}</div></div>
+          <div class="br">${can ? `<button class="btn primary small" data-rent="${esc(pr.id)}">租</button>` : `<span class="nobuy">${left > 0 ? '租不起' : '這回合租滿了'}</span>`}</div></div>`;
+      }).join('') || '<p class="muted">沒有符合的物件。</p>'}</div>
+      ${list.length > shown.length ? `<button class="btn rent-more" data-more>再顯示 40 個（還有 ${list.length - shown.length} 個）</button>` : ''}
+      <div class="modal-actions"><button class="btn primary" data-close>租好了，關閉</button></div>`;
+    const rl = $('.rent-list', box); if (rl) rl.scrollTop = scroll;
+    $$('select', box).forEach(el => el.onchange = () => { ui[el.dataset.k] = el.value; ui.limit = 40; paint(box); });
+    $$('input[data-k="afford"]', box).forEach(el => el.onchange = () => { ui.afford = el.checked; ui.limit = 40; paint(box); });
+    const more = $('[data-more]', box); if (more) more.onclick = () => { ui.limit += 40; paint(box); };
+    $('[data-close]', box).onclick = closeModal;
+    $$('[data-rent]', box).forEach(b => b.onclick = () => confirmTap(b, '確定租？', () => doRent(b.dataset.rent)));
+  };
+  openModal('', box => { App.rentRepaint = () => paint(box); paint(box); }, { width: 'min(620px, 96vw)', kind: 'rent' });
+}
+function doRent(id) {
+  if (!G || G.state.phase !== 'roll' || !canAct(G.state.turn) || G.rolling || G.moving) return;
+  const sess = G, i = sess.state.turn;
+  let ok = false, why = '';
+  mutate(x => { why = Rules.rentReason(x, sess.data, i, id); ok = !why && Rules.rent(x, sess.data, i, id); });
+  if (!ok) { toast(`現在租不了：${why || '請再試一次'}`, 'err'); return; }
+  flush();
+  const ev = sess.state.rentEvt;
+  if (ev) toast(`🔑 租下 ${ev.station}「${ev.name}」，付年租 ${fmtMoney(ev.cost)}`, 'good');
+  Cpu.touch();
 }
 // 手機（觸控）上，買物件、不買這種按了就換人的按鈕要按兩次，避免滑動清單時誤觸
 const isTouch = () => !!(window.matchMedia && matchMedia('(hover: none)').matches);
@@ -8630,7 +8788,7 @@ function renderPlayers() {
       ${(() => {
         const a = Rules.assets(s, G.data, i), hasP = (G.data.props || []).length, hasC = cardsOn();
         if (!hasP && !hasC) return '';
-        return `<div class="pl-assets">${hasP ? `<i title="物件">🏠 ${a.count} 個</i>${a.monos.length ? `<i title="獨占">👑 ${a.monos.length} 站</i>` : ''}` : ''}${hasC ? `<i title="卡片">🃏 ${Rules.hand(s, i).length} 張</i>` : ''}${hasP ? `<span>總資產 <b>${fmtMoney(a.total)}</b></span>` : ''}</div>`;
+        return `<div class="pl-assets">${hasP ? `<i title="物件">🏠 ${a.count} 個</i>${a.monos.length ? `<i title="獨占">👑 ${a.monos.length} 站</i>` : ''}${a.rented.length ? `<i title="向銀行租的物件（不算資產）">🔑 ${a.rented.length}</i>` : ''}` : ''}${hasC ? `<i title="卡片">🃏 ${Rules.hand(s, i).length} 張</i>` : ''}${hasP ? `<span>總資產 <b>${fmtMoney(a.total)}</b></span>` : ''}</div>`;
       })()}
     </div>`).join('');
   $$('#players .pl').forEach(row => row.onclick = () => openPlayerModal(+row.dataset.i));
@@ -8653,9 +8811,11 @@ function openPlayerModal(i) {
       <div><span>現金</span><b class="${p.cash < 0 ? 'err' : ''}">${p.cash < 0 ? '負債 ' + fmtMoney(-p.cash) : fmtMoney(p.cash)}</b></div>
       <div><span>物件價值</span><b>${fmtMoney(a.value)}</b></div>
       <div><span>總資產</span><b>${fmtMoney(a.total)}</b></div>
-      <div><span>每年收益（預估）</span><b>${fmtMoney(a.income)}</b></div>
+      <div><span>每年收益（預估）</span><b>${fmtMoney(a.income + a.rentInc)}</b></div>
     </div>
     ${groups || '<p class="muted">還沒有買任何物件。</p>'}
+    ${a.rented.length ? `<h3 class="pm-h">🔑 向銀行租的物件（${a.rented.length} 個，不算資產）</h3><p class="muted" style="font-size:13px;margin:0 0 6px">每年收益 ${fmtMoney(a.rentInc)}，明年租金 ${fmtMoney(a.rentCost)}；有人買下就收回。</p>`
+      + a.rented.map(pr => `<div class="pm-row"><span>${esc(pr.station)}「${propName(pr)}」</span><span class="muted">年租 ${fmtMoney(Rules.rentOf(G.data, pr))}</span><span>每年 ${fmtMoney(Rules.baseIncome(pr))}</span></div>`).join('') : ''}
     ${cardsOn() ? (() => {
       const h = Rules.hand(s, i);
       return `<h3 class="pm-h">🃏 手上的卡片（${h.length}／${G.data.settings.handMax}）</h3>` + (h.length ? `<div class="pm-cards">${groupHand(h).map(([n, c]) => {
@@ -8728,6 +8888,7 @@ function openHelp() {
     <p><b>車站：</b>停在<span style="color:#2f7fe0;font-weight:700">加錢站</span>拿錢、停在<span style="color:#e2484d;font-weight:700">扣錢站</span>被扣錢（只算停下的那一站，經過不算）。金額每一站都一樣，每過一年會增加，今年的金額寫在畫面上方。錢不夠就變成負債（不會出局），之後拿到的錢會先還負債。</p>
     <p><b>目的地：</b>畫面上方和地圖上的旗子🏁就是目的地。走的途中<b>經過就算抵達</b>，第一個到的人拿獎金，剩下的步數照走；走完後抽下一個目的地。獎金看距離：離上一個目的地越遠越多，每過一年也會增加。玩家欄的「🏁 7 站」是離目的地還有幾站，岔路的按鈕也會寫出往哪邊比較近。</p>
     <p><b>物件：</b>停在物件站可以買物件（一次能買幾個看設定，預設 1 個）；別人買走的不能買，錢不夠也不能買。同一站全部買下就是「獨占」，那一站的收益變成 2 倍。地圖上物件站的小格子會塗上買家的顏色，獨占時外框變成買家的顏色、上面出現皇冠。點右邊的玩家可以看他的物件和總資產。</p>
+    <p><b>🏦 向銀行租物件：</b>輪到自己、擲骰子之前，按「向銀行租物件」可以從全地圖還沒人買、也沒人租的物件裡挑來租（每回合最多 ${G ? G.data.settings.rentMax || '不限' : 3} 個）。年租金是那個物件每年收益的 ${G ? G.data.settings.rentPct : 80}%，租下時先付第一年；之後每年決算領全額收益，再自動付下一年租金，錢不夠付就退租（不會變成負債），最後一年不用再付。租的物件不算資產、不算獨占，地圖上的格子是淡色；有人停在那站把它買下就收回，已付的租金不退（自己租的也可以自己買下）。</p>
     <p><b>💎 超高價物件：</b>每局開局時，會從「超高價物件」清單隨機挑幾個（10 億以上），各擺到一個物件站，整局都在那裡；哪幾站有，看開局時的紀錄，或地圖上左上角有藍色寶石的物件站。它算是那一站的物件，要獨占那一站就得連它一起買下。</p>
     <p><b>卡片：</b>停在<span style="color:#a77a00;font-weight:700">卡片站</span>抽一張卡（手上最多 ${G ? G.data.settings.handMax : 10} 張，滿了就不能抽）。輪到自己、擲骰子之前，點右邊的卡片可以使用或賣掉，每回合最多用 ${G ? G.data.settings.useMax : 3} 張（賣卡不算）。「免扣」和「防護」類的卡放在手上就會自動生效。每個人手上的卡片大家都看得到（點右邊的玩家）。錢不夠要賣東西時，也可以賣卡片。</p>
     <p><b>衰神：</b>（原創造型：坐在下雨的烏雲上、戴烏帽子、腰綁注連繩、拿著御幣的小神明，被附身的小火車上面會坐著它）有人抵達目的地時，離目的地最遠的人會被衰神附身（一樣遠就一起附身；下次有人到目的地就換人）。被附身的人每走完一回合，衰神可能作怪：拿走錢、強迫賣掉一個物件、丟掉一張卡、下次擲骰子點數減半，至少每 ${G ? G.data.settings.curseEvery : 3} 回合作怪一次。被附身的人移動時經過別人（停在同一站、用直達車票飛過去都不算），衰神就轉給對方；被附身的人輪到 ${G ? G.data.settings.curseStay : 3} 次後，衰神自己離開。防護罩、免扣護身符擋不了衰神，只有送神卡能送走。</p>
