@@ -568,6 +568,14 @@ pre.diag { background: #f6f2e8; padding: 12px; border-radius: 10px; font-size: 1
 .news-lb .nl-bg.blk { fill: #fdecea; stroke: #d32f2f; }
 .news-lb .nl-bg.eco { fill: #fff8e1; stroke: #d99a00; }
 .news-lb .nl-t { font-size: 14px; font-weight: 800; fill: #3d2b1f; text-anchor: middle; }
+/* v3.4：卡片放在車站上的效果（路障、收益卡、價格卡） */
+.cm-lb { pointer-events: none; }
+.cm-lb .nl-bg { stroke-width: 1.5; fill: #fff; stroke: var(--c, #6d4c41); }
+.cm-lb .nl-t { font-size: 12.5px; font-weight: 800; fill: #3d2b1f; text-anchor: middle; }
+.nw.cm { background: #f4f0ff; border-color: #cfc3f0; }
+.sp-info .sp-row { display: flex; justify-content: space-between; gap: 8px; font-size: 13px; padding: 2px 0; border-bottom: 1px dashed #eadfca; }
+.sp-info .sp-row:last-child { border-bottom: 0; }
+.fly-st .cmk { font-size: 11px; }
 .nw { display: flex; align-items: center; gap: 8px; padding: 6px 8px; border-radius: 9px; margin-bottom: 6px; border: 1px solid var(--line); }
 .nw:last-child { margin-bottom: 0; }
 .nw.blk { background: #fdecea; border-color: #f2b8b5; }
@@ -986,7 +994,7 @@ const JAPAN_PATH = "M142.4,1420.0L143.8,1425.4L141.8,1427.1L138.1,1435.6L135.5,1
    站站發財 — 鐵路大富翁
    功能 1：地圖、擲骰移動、岔路選方向、月份推進、公用槽多人輪流
    ===================================================================== */
-const APP_VERSION = '3.3';
+const APP_VERSION = '3.4';
 const APP_STAGE = '功能 25：房間代碼';
 const DATA_FILE = '遊戲資料.xlsx';
 // 雲端資料庫網址（Firebase 即時資料庫）；開始畫面的「雲端資料庫網址」可以改，改的會記在這台
@@ -999,7 +1007,7 @@ const STATION_TYPES = ['物件', '加錢', '扣錢', '卡片'];
 const TYPE_CLASS = { 物件: 't-prop', 加錢: 't-plus', 扣錢: 't-minus', 卡片: 't-card' };
 const TYPE_LABEL = { 物件: '物件站', 加錢: '加錢站', 扣錢: '扣錢站', 卡片: '卡片站' };
 const TYPE_SYM = { 加錢: '+', 扣錢: '−', 卡片: '卡' };
-// 卡片效果：卡片名稱、出現機率、賣價寫在 Excel「卡片」工作表；效果只能是這 8 種
+// 卡片效果：卡片名稱、出現機率、賣價寫在 Excel「卡片」工作表；效果只能是下面這幾種
 const CARD_EFFECTS = {
   加骰: { icon: '🎲', cat: 'move', value: { def: 1, min: 1, max: 3, int: true }, rule: v => `這回合多擲 ${v} 顆骰子（同一回合可以用好幾張疊加）` },
   直飛: { icon: '✈️', cat: 'move', rule: () => '直接飛到任何一站（目的地也可以），照那一站的效果算；用了這回合就不擲骰子' },
@@ -1010,7 +1018,15 @@ const CARD_EFFECTS = {
   均貧: { icon: '⚖️', cat: 'money', attack: true, rule: () => '所有人的現金加起來平分（負債也算進去）' },
   防護: { icon: '🛡️', cat: 'guard', passive: true, rule: () => '放在手上就好：下一次被對手的收錢、強佔、均貧卡攻擊時自動擋下（擋不了衰神）' },
   送神: { icon: '🙏', cat: 'guard', rule: () => '把附在自己身上的衰神送走（只有這張卡能送走衰神；沒被附身時不能用）' },
+  // v3.4：路障、某一站收益加倍／減少、某一站物件漲價／降價（回合數在「設定」：路障回合、價格卡回合）
+  路障: { icon: '🚧', cat: 'attack', station: true, rule: (v, set) => `挑一個車站放路障：任何人（包括你自己）走到那一站都會被擋下、停在那裡，路障跟著消失。沒人撞到的話 ${(set || SETTING_DEFAULTS).blockTurns} 回合後消失` },
+  收益加倍: { icon: '🌾', cat: 'money', station: true, value: { def: 200, min: 101, max: 1000 }, rule: v => `挑一個有物件的車站：下一次年底決算時，這一站所有物件的收益變成 ${+(v / 100).toFixed(2)} 倍（租的也算），決算完就恢復` },
+  收益減少: { icon: '🥶', cat: 'attack', station: true, value: { def: 50, min: 0, max: 99 }, rule: v => `挑一個有物件的車站：下一次年底決算時，這一站所有物件的收益只剩 ${v}%（租的也算），決算完就恢復` },
+  漲價: { icon: '📈', cat: 'money', station: true, value: { def: 150, min: 101, max: 500 }, rule: (v, set) => `挑一個有物件的車站：物件價格${rateText(v / 100)}，持續 ${(set || SETTING_DEFAULTS).priceTurns} 回合（買價、賣價、總資產都照新價格；收益照原價）` },
+  降價: { icon: '🏷️', cat: 'attack', station: true, value: { def: 50, min: 10, max: 99 }, rule: (v, set) => `挑一個有物件的車站：物件價格${rateText(v / 100)}，持續 ${(set || SETTING_DEFAULTS).priceTurns} 回合（買價、賣價、總資產都照新價格；收益照原價）` },
 };
+// 會改變某一站的卡片效果（存在 s.cmods）
+const CMOD_KIND = { 路障: 'block', 收益加倍: 'income', 收益減少: 'income', 漲價: 'price', 降價: 'price' };
 const CARD_CAT = { move: '移動卡', money: '金錢卡', attack: '攻擊卡', guard: '防守卡' };
 const CARD_PRE = ['use', 'block', 'sell']; // 這幾種卡片事件發生在擲骰子之前
 const FLY_MS = 1100;
@@ -1180,7 +1196,7 @@ const SETTING_DEFAULTS = {
   moveMs: 250, syncSec: 1, yearOptions: [1, 3, 5, 10], defaultYears: 3,
   plusBase: 1000, minusBase: 800, growthPct: 20,
   destBase: 3000, destPerStation: 500, destMinDist: 5, destGrowthPct: 20,
-  maxBuy: 1, monoMult: 2, sellPct: 50, rentPct: 80, rentMax: 3, handMax: 10, useMax: 3,
+  maxBuy: 1, monoMult: 2, sellPct: 50, rentPct: 80, rentMax: 3, handMax: 10, useMax: 3, blockTurns: 6, priceTurns: 6,
   curseChance: 40, curseEvery: 3, curseStay: 3, curseMoney: 1000, eventChance: 40,
   cpuThinkMs: 800, cpuTakeoverSec: 10, seaPct: 10, superCount: 0, mapScale: 1.5, ekidenSec: 30, vegDensity: 100,
 };
@@ -4002,6 +4018,8 @@ function buildGameData(book, info) {
     sellPct: num('賣出比例', 50, 0, 100, false),
     handMax: num('手牌上限', 10, 1, 30, true),
     useMax: num('每回合用卡上限', 3, 1, 10, true),
+    blockTurns: raw['路障回合'] ? num('路障回合', 6, 1, 60, true) : 6,
+    priceTurns: raw['價格卡回合'] ? num('價格卡回合', 6, 1, 60, true) : 6,
     curseChance: num('衰神作怪機率', 40, 0, 100, false),
     curseEvery: num('衰神保底回合', 3, 1, 12, true),
     curseStay: num('衰神附身回合', 3, 1, 36, true),
@@ -4767,18 +4785,21 @@ const Rules = {
     const o = Rules.owner(s, ps[0].id);
     return o >= 0 && ps.every(p => Rules.owner(s, p.id) === o) ? o : -1;
   },
-  propIncome(s, data, p) {
+  propIncome(s, data, p, noCard) {
     const set = normSettings(data.settings);
     const mono = Rules.monoOwner(s, data, p.station) >= 0;
-    return round10(p.price * (Number(p.yield) || 0) / 100 * (mono ? set.monoMult : 1));
+    const k = noCard ? 1 : Rules.incomeRate(s, p.station);
+    return round10(p.price * (Number(p.yield) || 0) / 100 * (mono ? set.monoMult : 1) * k);
   },
+  // 租的物件這一年的收益（收益卡也算）
+  rentIncome(s, pr) { const k = Rules.incomeRate(s, pr.station); return k === 1 ? Rules.baseIncome(pr) : round10(Rules.baseIncome(pr) * k); },
   assets(s, data, i) {
     const mine = (data.props || []).filter(p => Rules.owner(s, p.id) === i);
     const value = mine.reduce((a, p) => a + Rules.priceOf(s, data, p), 0);
     const income = mine.reduce((a, p) => a + Rules.propIncome(s, data, p), 0);
     const monos = [...new Set(mine.map(p => p.station))].filter(st => Rules.monoOwner(s, data, st) === i);
     const cash = s.players[i].cash, rented = Rules.rentedBy(s, data, i);
-    const rentInc = rented.reduce((a, p) => a + Rules.baseIncome(p), 0), rentCost = rented.reduce((a, p) => a + Rules.rentOf(data, p), 0);
+    const rentInc = rented.reduce((a, p) => a + Rules.rentIncome(s, p), 0), rentCost = rented.reduce((a, p) => a + Rules.rentOf(data, p), 0);
     return { cash, value, total: cash + value, count: mine.length, income, monos, props: mine, rented, rentInc, rentCost };
   },
   // 停在物件站：有可以買的物件才進入挑選
@@ -4894,6 +4915,13 @@ const Rules = {
     m.path.push(next);
     m.left -= 1;
     s.players[m.player].station = next;
+    // 路障：任何人（包括放的人自己）走到這一站就被擋下，路障消失
+    const b = Rules.barrierAt(s, next);
+    if (b) {
+      s.cmods = s.cmods.filter(c => c !== b);
+      Rules.log(s, `🚧 ${s.players[m.player].name} 撞到${b.by === m.player ? '自己' : ` ${(s.players[b.by] || {}).name || ''} `}放在 ${next} 的路障，${m.left > 0 ? `還剩 ${m.left} 步，只能停在這裡` : '停在這裡'}`, 'cd');
+      m.left = 0; m.barrier = { station: next, by: b.by, card: b.card };
+    }
     if (m.left > 0) Rules.passBy(s, m.player, next); // 停下的那一站不算
   },
   // 第幾年的倍率：每年增加固定比例（以第 1 年為準）
@@ -4909,6 +4937,7 @@ const Rules = {
     const st = data.stations.find(x => x.name === p.station);
     const type = st ? st.type : '';
     m.done = true; m.waiting = false; m.left = 0;
+    if (m.barrier && !m.barrierShown) { m.barrierShown = true; Rules.cardEvt(s, { kind: 'barrier', player: m.player, by: m.barrier.by, card: m.barrier.card, station: m.barrier.station }); }
     const stuck = !!m.blocked && m.path.length === 1; // 被停駛困住、原地不動：不算停下
     const guard = !stuck && type === '扣錢' && Rules.stationMoney(s, set, type) > 0 ? Rules.findEff(s, data, m.player, '免扣') : null;
     if (stuck) {
@@ -4983,6 +5012,7 @@ const Rules = {
       const set = normSettings(data.settings);
       Rules.log(s, `今年起：加錢站 ${fmtMoney(Rules.stationMoney(s, set, '加錢'))}、扣錢站 ${fmtMoney(Rules.stationMoney(s, set, '扣錢'))}`, 'info');
     }
+    Rules.expireMods(s);
     if (data) Rules.monthNews(s, data, rnd);
   },
   lastMonth: s => lastMonthOf(s.startMonth),
@@ -4990,14 +5020,16 @@ const Rules = {
   startSettle(s, data, year, last) {
     const rows = s.players.map((p, i) => {
       const mine = Rules.ownedBy(s, data, i);
-      let base = 0, income = 0;
-      mine.forEach(pr => { base += round10(pr.price * (Number(pr.yield) || 0) / 100); income += Rules.propIncome(s, data, pr); });
+      let base = 0, income = 0, plain = 0;
+      mine.forEach(pr => { base += round10(pr.price * (Number(pr.yield) || 0) / 100); income += Rules.propIncome(s, data, pr); plain += Rules.propIncome(s, data, pr, true); });
       const monos = [...new Set(mine.map(pr => pr.station))].filter(stn => Rules.monoOwner(s, data, stn) === i).length;
-      const rented = Rules.rentedBy(s, data, i), rentInc = rented.reduce((a, pr) => a + Rules.baseIncome(pr), 0);
+      const rented = Rules.rentedBy(s, data, i), rentInc = rented.reduce((a, pr) => a + Rules.rentIncome(s, pr), 0);
+      const cardAdj = income - plain + rentInc - rented.reduce((a, pr) => a + Rules.baseIncome(pr), 0);
       const before = p.cash;
       p.cash = before + income + rentInc;
       let t = `💰 ${p.name} 收益 ${fmtMoney(income + rentInc)}`;
-      if (income > base) t += `（含獨占加倍 ${fmtMoney(income - base)}）`;
+      if (plain > base) t += `（含獨占加倍 ${fmtMoney(plain - base)}）`;
+      if (cardAdj) t += `（收益卡 ${cardAdj > 0 ? '+' : '−'}${fmtMoney(Math.abs(cardAdj))}）`;
       if (rentInc) t += `（含租的 ${rented.length} 個 ${fmtMoney(rentInc)}）`;
       if (before < 0) t += p.cash >= 0 ? '，還清負債' : `，負債剩 ${fmtMoney(-p.cash)}`;
       Rules.log(s, t, 'settle');
@@ -5013,8 +5045,14 @@ const Rules = {
         if (rentPaid) Rules.log(s, `🔑 ${p.name} 續租 ${rentKept} 個物件，付明年租金 ${fmtMoney(rentPaid)}`, 'rent');
         if (dropped.length) Rules.log(s, `🔑 ${p.name} 錢不夠付租金，退租 ${dropped.map(pr => `${pr.station}「${pr.name}」`).join('、')}`, 'rent');
       }
-      return { player: i, count: mine.length, monos, base, bonus: income - base, income, rentN: rented.length, rentInc, rentPaid, rentDrop: dropped.length, before, after: p.cash };
+      return { player: i, count: mine.length, monos, base, bonus: plain - base, cardAdj, income, rentN: rented.length, rentInc, rentPaid, rentDrop: dropped.length, before, after: p.cash };
     });
+    // 收益卡只算這一次決算
+    const used = (s.cmods || []).filter(c => c.kind === 'income');
+    if (used.length) {
+      s.cmods = s.cmods.filter(c => c.kind !== 'income');
+      Rules.log(s, `🃏 收益卡的效果結束（${[...new Set(used.map(c => c.station))].join('、')}）`, 'cd');
+    }
     s.settleSeq = (s.settleSeq || 0) + 1;
     s.settle = { seq: s.settleSeq, year, month: Rules.lastMonth(s), rows, ack: s.players.map(() => false), last: !!last };
     s.phase = 'settle';
@@ -5088,12 +5126,32 @@ const Rules = {
     return br.has(rg[a]) || br.has(rg[b]);
   },
   priceRate(s, data, station) {
-    const list = Rules.newsList(s);
-    if (!list.length) return 1;
-    const rg = regionMap(data)[station];
+    const list = Rules.newsList(s), cm = s.cmods || [];
+    if (!list.length && !cm.length) return 1;
     let k = 1;
-    for (const e of list) if (e.type === '價格' && e.region === rg) k *= (Number(e.value) || 100) / 100;
+    if (list.length) {
+      const rg = regionMap(data)[station];
+      for (const e of list) if (e.type === '價格' && e.region === rg) k *= (Number(e.value) || 100) / 100;
+    }
+    for (const c of cm) if (c.kind === 'price' && c.station === station) k *= (Number(c.rate) || 100) / 100;
     return k;
+  },
+  // ---- 卡片改變的車站（v3.4）：路障、收益卡、價格卡 ----
+  cmods(s) { return s.cmods || []; },
+  incomeRate(s, station) {
+    let k = 1;
+    for (const c of s.cmods || []) if (c.kind === 'income' && c.station === station) k *= (Number(c.rate) || 100) / 100;
+    return k;
+  },
+  barrierAt(s, station) { return (s.cmods || []).find(c => c.kind === 'block' && c.station === station) || null; },
+  // 月初：到期的路障、價格卡結束
+  expireMods(s) {
+    const keep = [];
+    for (const c of s.cmods || []) {
+      if (c.kind === 'income' || c.until > s.round) { keep.push(c); continue; }
+      Rules.log(s, c.kind === 'block' ? `🚧 ${c.station} 的路障（${(s.players[c.by] || {}).name || ''}放的）沒人撞到，消失了` : `🏷️ ${c.station} 的物件價格恢復（「${c.card}」結束）`, 'cd');
+    }
+    if ((s.cmods || []).length !== keep.length) s.cmods = keep;
   },
   // 物件現在的價格（景氣差時打折）：買的時候付這個價錢，總資產和賣價也照這個算
   priceOf(s, data, pr) {
@@ -5328,7 +5386,16 @@ const Rules = {
     if (d.eff === '強佔' && !(data.props || []).some(pr => { const o = Rules.owner(s, pr.id); return o >= 0 && o !== i; })) return '對手都沒有物件可以搶';
     if ((d.eff === '均富' || d.eff === '均貧') && s.players.every(q => q.cash === s.players[0].cash)) return '大家的現金已經一樣多';
     if (d.eff === '送神' && !Rules.curseOf(s, i)) return '你身上沒有衰神，不用送神';
+    if (CMOD_KIND[d.eff] && CMOD_KIND[d.eff] !== 'block' && !(data.props || []).length) return '地圖上沒有物件';
     return null;
+  },
+  // 這一站能不能放這張卡（回傳原因，空字串＝可以）
+  stationReason(s, data, name, station) {
+    const d = Rules.cardDef(data, name), kind = d && CMOD_KIND[d.eff];
+    if (!kind) return '這張卡不用挑車站';
+    if (!data.stations.some(x => x.name === station)) return '找不到這一站';
+    if (kind === 'block') return Rules.barrierAt(s, station) ? '這一站已經有路障了' : '';
+    return propsAt(data, station).length ? '' : '這一站沒有物件';
   },
   // 被攻擊的人手上有防護卡：自動用掉，擋下這次攻擊
   shield(s, data, j, by, card) {
@@ -5349,6 +5416,7 @@ const Rules = {
       const o = Rules.owner(s, arg);
       if (!(data.props || []).some(pr => pr.id === arg) || o < 0 || o === i) return false;
     }
+    if (CMOD_KIND[d.eff] && Rules.stationReason(s, data, name, arg)) return false;
     Rules.removeCard(s, i, name);
     s.tc = { used: (tc.used || 0) + 1, extra: tc.extra || 0 };
     const ev = Rules.cardEvt(s, { kind: 'use', player: i, card: name, eff: d.eff, text: '', gain: [], hit: [] });
@@ -5422,6 +5490,25 @@ const Rules = {
       });
       ev.text = `${grp.length < s.players.length ? `${grp.length} 個人` : '大家'}的現金平分，每人 ${fmtMoney(avg)}`;
       Rules.log(s, `${head}：${ev.text}（${parts.join('、') || '沒有變化'}）`, 'cd');
+    } else if (CMOD_KIND[d.eff]) {
+      const kind = CMOD_KIND[d.eff];
+      s.cmodSeq = (s.cmodSeq || 0) + 1;
+      const c = { id: s.cmodSeq, kind, station: arg, by: i, card: name, eff: d.eff };
+      ev.station = arg;
+      if (kind === 'block') {
+        c.until = s.round + set.blockTurns;
+        ev.text = `在 ${arg} 放了路障（${set.blockTurns} 回合內誰走到誰就被擋下）`;
+      } else if (kind === 'income') {
+        c.rate = d.value;
+        ev.text = `${arg} 的物件收益在下一次決算變成 ${d.value > 100 ? `${+(d.value / 100).toFixed(2)} 倍` : `${d.value}%`}`;
+      } else {
+        c.rate = d.value; c.until = s.round + set.priceTurns;
+        ev.text = `${arg} 的物件價格${rateText(d.value / 100)}，持續 ${set.priceTurns} 回合`;
+      }
+      const owners = [...new Set(propsAt(data, arg).map(pr => Rules.owner(s, pr.id)).filter(o => o >= 0))];
+      if (kind !== 'block') owners.forEach(o => { if (E.cat !== 'attack') ev.gain.push(o); else if (o !== i) ev.hit.push(o); });
+      s.cmods = (s.cmods || []).concat([c]);
+      Rules.log(s, `${head}：${ev.text}`, 'cd');
     } else if (d.eff === '送神') {
       s.curse = (s.curse || []).filter(c => c.player !== i);
       ev.text = '把衰神送走了';
@@ -5487,7 +5574,7 @@ const Brain = {
   keepValue(s, data, i, name) {
     const d = Rules.cardDef(data, name);
     if (!d) return 0;
-    const f = { 加骰: 0.8, 直飛: 1.6, 免扣: 1, 收錢: 1.2, 強佔: 1.6, 均富: 1.2, 均貧: 1.2, 防護: 1.2, 送神: Rules.curseOf(s, i) ? 3 : 1.1 }[d.eff] || 1;
+    const f = { 加骰: 0.8, 直飛: 1.6, 免扣: 1, 收錢: 1.2, 強佔: 1.6, 均富: 1.2, 均貧: 1.2, 防護: 1.2, 路障: 1.2, 收益加倍: 1.4, 收益減少: 1, 漲價: 1, 降價: 1, 送神: Rules.curseOf(s, i) ? 3 : 1.1 }[d.eff] || 1;
     return Rules.cardPrice(s, data, name) * f;
   },
   worstCard(s, data, i) {
@@ -5526,6 +5613,36 @@ const Brain = {
       if (v > bv) { bv = v; best = pr.id; }
     }
     return best;
+  },
+  // 收益卡、價格卡要用在哪一站（簡單的電腦：自己的站用好卡、別人的站用壞卡，隨便挑一個）
+  cmodTarget(s, data, i, card, lv, rnd) {
+    const d = Rules.cardDef(data, card), good = CARD_EFFECTS[d.eff].cat !== 'attack';
+    const sts = [...new Set((data.props || []).map(pr => pr.station))].filter(st => !Rules.stationReason(s, data, card, st));
+    const mineAt = st => propsAt(data, st).some(pr => Rules.owner(s, pr.id) === i);
+    const othersAt = st => propsAt(data, st).some(pr => { const o = Rules.owner(s, pr.id); return o >= 0 && o !== i; });
+    const cands = sts.filter(st => (good ? mineAt(st) : othersAt(st) && !mineAt(st)));
+    if (!cands.length) return null;
+    if (lv === 'easy') return cands[Math.floor(rnd() * cands.length)];
+    let bestSt = null, bv = -Infinity;
+    for (const st of cands) { const v = Brain.tryCard(s, data, i, card, st, lv); if (v > bv) { bv = v; bestSt = st; } }
+    return bestSt;
+  },
+  // 路障：有對手比自己更接近目的地時，放在他往目的地的下一站（自己不會先經過的地方）
+  barrierTarget(s, data, graph, i, lv) {
+    const dm = Brain.destMap(s, data);
+    if (!dm || !graph) return null;
+    const me = dm[s.players[i].station] ?? 99;
+    let best = null;
+    s.players.forEach((q, j) => {
+      if (j === i) return;
+      const d = dm[q.station];
+      if (d === undefined || d <= 1 || d > (lv === 'hard' ? 12 : 8) || d >= me) return;
+      const node = graph.st[q.station];
+      const nx = node && node.nb.map(o => o.to).find(t => dm[t] === d - 1 && !Rules.barrierAt(s, t) && t !== s.dest.station);
+      if (!nx) return;
+      if (!best || d < best.d) best = { d, to: nx };
+    });
+    return best ? best.to : null;
   },
   // 直飛要飛去哪裡：目的地夠遠（或被停駛困住）才飛
   flyTarget(s, data, graph, i, lv) {
@@ -5569,7 +5686,20 @@ const Brain = {
         if (g >= need && (!best || g > best.g)) best = { g, card: sz, arg: to };
       }
     }
+    // v3.4：收益卡、價格卡（在複製的盤面上試每一站）、路障（擋在領先追目的地的對手前面）
+    if (want) {
+      for (const eff of ['收益加倍', '收益減少', '漲價', '降價']) {
+        const c = Rules.findEff(s, data, i, eff);
+        if (!ok(c)) continue;
+        const to = Brain.cmodTarget(s, data, i, c, lv, rnd);
+        if (!to) continue;
+        const g = lv === 'easy' ? need : Brain.tryCard(s, data, i, c, to, lv);
+        if (g >= need && (!best || g > best.g)) best = { g, card: c, arg: to };
+      }
+    }
     if (best) return { type: 'use', card: best.card, arg: best.arg };
+    const rb = Rules.findEff(s, data, i, '路障');
+    if (ok(rb) && want) { const to = Brain.barrierTarget(s, data, graph, i, lv); if (to) return { type: 'use', card: rb, arg: to }; }
     // 加骰：離目的地遠才用（困難的電腦很遠時會用兩張）
     const dice = Rules.findEff(s, data, i, '加骰');
     if (ok(dice) && want && !Brain.stuck(s, data, graph, p.station)) {
@@ -6629,12 +6759,31 @@ const MapView = {
   updateNews() {
     if (!G || !this.graph || !this.gNews) return;
     const s = G.state, list = s.phase === 'over' ? [] : Rules.newsList(s);
-    const key = list.map(e => `${e.id}:${e.until - s.round}`).join('|');
+    const cms = s.phase === 'over' ? [] : Rules.cmods(s);
+    const key = list.map(e => `${e.id}:${e.until - s.round}`).join('|') + '#' + cms.map(c => `${c.id}:${c.until !== undefined ? c.until - s.round : ''}`).join('|');
     if (key === this._newsKey) return;
     this._newsKey = key;
     this.gNews.innerHTML = '';
     this.gNewsTop.innerHTML = '';
-    this.fxEls = this.fxEls.filter(g => !g._news);
+    this.fxEls = this.fxEls.filter(g => !g._news && !g._cm);
+    // 卡片放在車站上的效果：站的上方掛一個小牌子
+    const bySt = {};
+    cms.forEach(c => { (bySt[c.station] = bySt[c.station] || []).push(c); });
+    for (const stn of Object.keys(bySt)) {
+      const pt = this.graph.st[stn];
+      if (!pt) continue;
+      const g = svgEl('g', { class: 'cm-lb' }, this.gNewsTop);
+      g._x = pt.x; g._y = pt.y; g._cm = true;
+      bySt[stn].forEach((c, k) => {
+        const t = cmodShort(s, c), y = -30 - k * 24;
+        const bg = svgEl('rect', { class: 'nl-bg', rx: 9, x: -t.length * 6 - 8, width: t.length * 12 + 16, y: y - 15, height: 21, style: `--c:${(s.players[c.by] || {}).color || '#6d4c41'}` }, g);
+        const tx = svgEl('text', { class: 'nl-t', x: 0, y }, g);
+        tx.textContent = t;
+        try { const bb = tx.getBBox(); if (bb.width) { bg.setAttribute('x', bb.x - 8); bg.setAttribute('width', bb.width + 16); } } catch (err) { /* 忽略 */ }
+      });
+      this.fxEls.push(g);
+      g.setAttribute('transform', `translate(${g._x},${g._y}) scale(${1 / this.view.k})`);
+    }
     const br = new Set(list.filter(e => e.type === '停駛').map(e => e.region));
     if (br.size) for (const e of this.graph.edges) {
       const a = this.graph.st[e.a], b = this.graph.st[e.b];
@@ -6697,6 +6846,7 @@ const MapView = {
       + (lmName ? `<div>地標：${esc(lmName)}</div>` : '')
       + `<div class="muted">相連：${st.nb.map(n => esc(n.to) + (n.kind === 'sea' ? '（航路）' : '')).join('、')}</div>`
       + (G && Rules.blockedRegions(G.state).has(st.region) ? `<div style="color:#c62828;font-weight:800">⛔ ${esc(st.region)} 停駛中</div>` : '')
+      + (G ? Rules.cmods(G.state).filter(c => c.station === name).map(c => `<div style="color:#5e35b1;font-weight:800">${esc(cmodShort(G.state, c))}　${esc(cmodText(G.state, c))}</div>`).join('') : '')
       + (G && G.state.dest && !G.state.dest.claimed && G.state.dest.station === name
         ? `<div style="color:#b3261e;font-weight:800">🏁 目的地！獎金 ${fmtMoney(Rules.destPrize(G.state, G.data.settings, G.state.dest.dist))}</div>` : '')
       + (G && (st.type === '加錢' || st.type === '扣錢')
@@ -6920,8 +7070,10 @@ FX.card = function (ev) {
   const p = G.state.players[ev.player], nm = p ? p.name : '';
   const E = Rules.cardEff(G.data, ev.card), icon = E ? E.icon : '🃏';
   if (ev.kind === 'use') {
-    (ev.gain || []).forEach(j => flashCash(j, 'plus'));
-    (ev.hit || []).forEach(j => flashCash(j, 'minus'));
+    if (!CMOD_KIND[ev.eff]) {
+      (ev.gain || []).forEach(j => flashCash(j, 'plus'));
+      (ev.hit || []).forEach(j => flashCash(j, 'minus'));
+    }
     if (G.seatMode === 'seat' && (ev.hit || []).includes(G.seat)) toast(`${icon} ${nm} 用了「${ev.card}」：${ev.text}`, 'err', 4500);
     if (ev.mono) setTimeout(() => { toast(`👑 ${nm} 獨占 ${ev.station}！收益加倍`, 'good', 3500); Sound.fanfare(); }, 1700);
     return Banner.card(ev);
@@ -6929,6 +7081,12 @@ FX.card = function (ev) {
   if (ev.kind === 'draw') {
     if (!FX.tag(ev.station, '🃏 抽到卡片', `${icon} ${ev.card}`, 'cdfx', 2200)) toast(`🃏 ${nm} 抽到「${ev.card}」`, 'good', 2800);
     return sleep(900);
+  }
+  if (ev.kind === 'barrier') {
+    const by = G.state.players[ev.by];
+    Sound.doom();
+    if (!FX.tag(ev.station, '🚧 撞到路障！', `${nm} 被擋下`, 'cdfx', 2400)) toast(`🚧 ${nm} 撞到${ev.by === ev.player ? '自己' : ` ${by ? by.name : ''} `}的路障，停在 ${ev.station}`, 'err', 3500);
+    return sleep(1000);
   }
   if (ev.kind === 'full') { toast(`🃏 ${nm} 手上的卡片滿了，這次不能抽`, 'warn', 2800); return Promise.resolve(); }
   if (ev.kind === 'block') { toast(`🛡️ ${ev.text}`, 'good', 3800); flashCash(ev.player, 'plus'); return sleep(500); }
@@ -8040,12 +8198,12 @@ function renderSettle() {
   const sig = JSON.stringify([st.seq, st.ack, mine]);
   if (App.modalKind === 'settle' && App.settleSig === sig) return;
   const html = `<h2>💰 第 ${st.year} 年決算（${st.month} 月底）</h2>
-    <table class="settle-t"><thead><tr><th>玩家</th><th>物件</th><th>收益</th><th>獨占加倍</th>${st.rows.some(r => r.rentN) ? '<th>🔑 租的</th>' : ''}<th>現金（決算前 → 決算後）</th><th>總資產</th></tr></thead><tbody>
+    <table class="settle-t"><thead><tr><th>玩家</th><th>物件</th><th>收益</th><th>獨占加倍</th>${st.rows.some(r => r.cardAdj) ? '<th>🃏 收益卡</th>' : ''}${st.rows.some(r => r.rentN) ? '<th>🔑 租的</th>' : ''}<th>現金（決算前 → 決算後）</th><th>總資產</th></tr></thead><tbody>
     ${st.rows.map(r => {
       const p = s.players[r.player], a = Rules.assets(s, G.data, r.player);
       return `<tr><td class="who"><span class="pin" style="--c:${p.color}">${esc(playerMark(r.player))}</span>${esc(p.name)}</td>
         <td>${r.count} 個${r.monos ? `<div class="sm">👑 獨占 ${r.monos} 站</div>` : ''}</td>
-        <td class="num">+${fmtMoney(r.base)}</td><td class="num">${r.bonus ? '+' + fmtMoney(r.bonus) : '—'}</td>${st.rows.some(x => x.rentN) ? `<td class="num">${r.rentN ? `+${fmtMoney(r.rentInc)}<div class="sm">${r.rentN} 個${r.rentPaid ? `・付明年租金 −${fmtMoney(r.rentPaid)}` : ''}${r.rentDrop ? `<span class="err">・退租 ${r.rentDrop} 個</span>` : ''}</div>` : '—'}</td>` : ''}
+        <td class="num">+${fmtMoney(r.base)}</td><td class="num">${r.bonus ? '+' + fmtMoney(r.bonus) : '—'}</td>${st.rows.some(x => x.cardAdj) ? `<td class="num">${r.cardAdj ? `<span class="${r.cardAdj > 0 ? 'ok' : 'err'}">${r.cardAdj > 0 ? '+' : '−'}${fmtMoney(Math.abs(r.cardAdj))}</span>` : '—'}</td>` : ''}${st.rows.some(x => x.rentN) ? `<td class="num">${r.rentN ? `+${fmtMoney(r.rentInc)}<div class="sm">${r.rentN} 個${r.rentPaid ? `・付明年租金 −${fmtMoney(r.rentPaid)}` : ''}${r.rentDrop ? `<span class="err">・退租 ${r.rentDrop} 個</span>` : ''}</div>` : '—'}</td>` : ''}
         <td class="num">${cashText(r.before)} → <b>${cashText(r.after)}</b>${r.before < 0 ? `<div class="sm ${r.after >= 0 ? 'ok' : 'err'}">${r.after >= 0 ? '還清負債' : '還有負債'}</div>` : ''}</td>
         <td class="num"><b>${fmtMoney(a.total)}</b></td></tr>`;
     }).join('')}</tbody></table>
@@ -8243,7 +8401,20 @@ function showResults(celebrate) {
 
 /* ---------- 卡片（畫面） ---------- */
 const cardsOn = () => !!(G && (G.data.cards || []).length);
-const cardRule = d => (d && CARD_EFFECTS[d.eff] ? CARD_EFFECTS[d.eff].rule(d.value) : '');
+// 卡片放在車站上的效果：短的說明（地圖牌子用）與長的說明（右邊面板、提示）
+function cmodShort(s, c) {
+  const left = c.until !== undefined ? `・${Math.max(1, c.until - s.round)}回` : '';
+  if (c.kind === 'block') return `🚧 路障${left}`;
+  if (c.kind === 'income') return `${c.rate > 100 ? '🌾' : '🥶'} 收益${c.rate > 100 ? '×' + +(c.rate / 100).toFixed(2) : c.rate + '%'}`;
+  return `${c.rate > 100 ? '📈' : '🏷️'} ${c.rate}%${left}`;
+}
+function cmodText(s, c) {
+  const who = (s.players[c.by] || {}).name || '';
+  if (c.kind === 'block') return `${who} 放的路障：誰走到這站誰就被擋下（包括 ${who}）`;
+  if (c.kind === 'income') return `${who} 的「${c.card}」：下一次決算收益${c.rate > 100 ? `變成 ${+(c.rate / 100).toFixed(2)} 倍` : `只剩 ${c.rate}%`}`;
+  return `${who} 的「${c.card}」：物件價格${rateText(c.rate / 100)}`;
+}
+const cardRule = d => (d && CARD_EFFECTS[d.eff] ? CARD_EFFECTS[d.eff].rule(d.value, G && G.data ? normSettings(G.data.settings) : null) : '');
 function groupHand(h) {
   const m = new Map();
   h.forEach(n => m.set(n, (m.get(n) || 0) + 1));
@@ -8269,6 +8440,7 @@ function cardPreview(i, name) {
   if (d.eff === '加骰') return `用了之後，這回合擲 <b>${Rules.diceFor(s, G.data) + (d.value || 1)}</b> 顆骰子。`;
   if (d.eff === '直飛') return '按「使用」之後挑要飛去的車站。';
   if (d.eff === '強佔') return '按「使用」之後挑要搶的物件。';
+  if (CMOD_KIND[d.eff]) return '按「使用」之後挑要放在哪一站。';
   if (d.eff === '送神') return '用了之後，附在你身上的衰神就會離開。';
   if (!['收錢', '均富', '均貧'].includes(d.eff)) return '';
   const sim = clone(s);
@@ -8301,7 +8473,7 @@ function openCardModal(i, name) {
     <div class="modal-actions">${active ? `<button class="btn" data-x>取消</button><button class="btn danger" data-sellc>賣掉 +${fmtMoney(price)}</button>${E.passive ? '' : `<button class="btn primary" data-use ${why ? 'disabled' : ''}>使用</button>`}` : '<button class="btn primary" data-x>關閉</button>'}</div>`, box => {
     $('[data-x]', box).onclick = closeModal;
     const u = $('[data-use]', box), sl = $('[data-sellc]', box);
-    if (u) u.onclick = () => { closeModal(); if (d.eff === '直飛') openFlyPicker(i, name); else if (d.eff === '強佔') openSeizePicker(i, name); else doUseCard(name); };
+    if (u) u.onclick = () => { closeModal(); if (d.eff === '直飛') openFlyPicker(i, name); else if (d.eff === '強佔') openSeizePicker(i, name); else if (CMOD_KIND[d.eff]) openStationPicker(i, name); else doUseCard(name); };
     if (sl) sl.onclick = () => { closeModal(); doSellCard(name); };
   }, { width: 'min(520px, 94vw)', kind: 'card' });
 }
@@ -8339,6 +8511,63 @@ function openFlyPicker(i, name) {
       $('#fly-info', box).innerHTML = flyInfo(sel);
       go.disabled = false;
       go.textContent = `✈️ 飛到 ${sel}`;
+    });
+    $('[data-x]', box).onclick = closeModal;
+    go.onclick = () => { if (!sel) return; closeModal(); doUseCard(name, sel); };
+  }, { width: 'min(860px, 96vw)', kind: 'cardpick' });
+}
+// v3.4：路障、收益卡、價格卡要挑一個車站
+function stationPickInfo(i, name, stn) {
+  const s = G.state, d = Rules.cardDef(G.data, name), kind = CMOD_KIND[d.eff], st = G.data.stations.find(x => x.name === stn);
+  if (!st) return '';
+  let t = `<b>${esc(stn)}</b>（${TYPE_LABEL[st.type] || '車站'}）`;
+  const here = s.players.map((p, j) => (p.station === stn ? j : -1)).filter(j => j >= 0);
+  if (kind === 'block') {
+    const dm = destDistances();
+    if (dm && dm[stn] !== undefined) t += `　離目的地 ${dm[stn]} 站`;
+    t += '<div class="muted" style="font-size:13px">誰走到這一站誰就停下（你自己也會）';
+    if (here.length) t += `；現在站在這裡的：${here.map(j => esc(s.players[j].name)).join('、')}（要離開時不會被擋）`;
+    return t + '</div>';
+  }
+  const ps = propsAt(G.data, stn), rate = d.value / 100;
+  t += `<div class="sp-info">${ps.map(pr => {
+    const o = Rules.owner(s, pr.id), who = o >= 0 ? `<span style="color:${s.players[o].color};font-weight:700">${esc(s.players[o].name)}</span>` : '<span class="muted">未售出</span>';
+    const val = kind === 'income' ? `每年 ${fmtMoney(Rules.propIncome(s, G.data, pr))} → <b>${fmtMoney(round10(Rules.propIncome(s, G.data, pr) * rate))}</b>`
+      : `${fmtMoney(Rules.priceOf(s, G.data, pr))} → <b>${fmtMoney(Math.max(10, round10(pr.price * Rules.priceRate(s, G.data, stn) * rate)))}</b>`;
+    return `<div class="sp-row"><span>${propName(pr)}</span><span>${val}</span><span>${who}</span></div>`;
+  }).join('')}</div>`;
+  return t;
+}
+function openStationPicker(i, name) {
+  if (!G) return;
+  const s = G.state, d = Rules.cardDef(G.data, name), E = CARD_EFFECTS[d.eff], kind = CMOD_KIND[d.eff];
+  const groups = {};
+  G.data.stations.forEach(st => { if (kind === 'block' || propsAt(G.data, st.name).length) { const r = st.region || '其他'; (groups[r] = groups[r] || []).push(st); } });
+  const order = [...REGION_ORDER.filter(r => groups[r]), ...Object.keys(groups).filter(r => !REGION_ORDER.includes(r))];
+  const mark = stn => {
+    if (kind === 'block') { const here = s.players.map((p, j) => (p.station === stn && j !== i ? playerMark(j) : '')).filter(Boolean); return here.length ? ` <span class="cmk">📍${esc(here.join(''))}</span>` : ''; }
+    const os = [...new Set(propsAt(G.data, stn).map(pr => Rules.owner(s, pr.id)).filter(o => o >= 0))];
+    return os.length ? ` <span class="cmk">${os.map(o => `<span style="color:${s.players[o].color}">●</span>`).join('')}</span>` : '';
+  };
+  const title = kind === 'block' ? '要把路障放在哪一站？' : '要用在哪一站？';
+  let sel = null;
+  openModal(`<h2>${E.icon} ${esc(name)}：${title}</h2>
+    <p class="muted" style="margin-top:-6px;font-size:13px">${esc(cardRule(d))}</p>
+    <div class="fly-legend">${kind === 'block' ? '<span>📍 其他人現在的位置</span>' : '<span>● 物件主人的顏色</span>'}${s.dest && !s.dest.claimed ? `<span>🏁 目的地 ${esc(s.dest.station)}</span>` : ''}</div>
+    <div class="fly-groups">${order.map(r => `<div class="fly-g"><div class="fly-gh">${esc(r)}</div><div class="fly-sts">${groups[r].map(st => {
+      const why = Rules.stationReason(s, G.data, name, st.name);
+      const isD = s.dest && !s.dest.claimed && s.dest.station === st.name;
+      return `<button class="fly-st${isD ? ' is-dest' : ''}" data-st="${esc(st.name)}" ${why ? `disabled title="${esc(why)}"` : ''}><i class="${TYPE_CLASS[st.type]}"></i>${esc(st.name)}${isD ? ' 🏁' : ''}${mark(st.name)}</button>`;
+    }).join('')}</div></div>`).join('')}</div>
+    <div class="fly-info" id="sp-info">點一個車站，看會怎樣</div>
+    <div class="modal-actions"><button class="btn" data-x>取消</button><button class="btn primary" data-go disabled>${E.icon} 用在這一站</button></div>`, box => {
+    const go = $('[data-go]', box);
+    $$('[data-st]', box).forEach(b => b.onclick = () => {
+      sel = b.dataset.st;
+      $$('.fly-st', box).forEach(x => x.classList.toggle('sel', x.dataset.st === sel));
+      $('#sp-info', box).innerHTML = stationPickInfo(i, name, sel);
+      go.disabled = false;
+      go.textContent = `${E.icon} 用在 ${sel}`;
     });
     $('[data-x]', box).onclick = closeModal;
     go.onclick = () => { if (!sel) return; closeModal(); doUseCard(name, sel); };
@@ -8762,13 +8991,15 @@ function renderNews() {
   if (!el || !G) return;
   const s = G.state, list = s.phase === 'over' ? [] : Rules.newsList(s);
   const recent = s.phase === 'over' ? [] : (s.newsEvts || []).filter(e => e.kind === 'start' && e.type === '收益' && e.round === s.round);
-  if (!list.length && !recent.length) { el.classList.add('hidden'); el.innerHTML = ''; return; }
+  const cms = s.phase === 'over' ? [] : Rules.cmods(s);
+  if (!list.length && !recent.length && !cms.length) { el.classList.add('hidden'); el.innerHTML = ''; return; }
   el.classList.remove('hidden');
   el.innerHTML = '<h3>📰 事件</h3>' + list.map(e => {
     const left = Math.max(1, e.until - s.round);
     const what = e.type === '停駛' ? '整個地區停駛（進出的路線也停）' : `物件價格${rateText((Number(e.value) || 100) / 100)}`;
     return `<div class="nw ${e.type === '停駛' ? 'blk' : 'eco'}"><span class="ni">${e.icon || newsIcon(e)}</span><div class="nb"><b>${esc(e.name)}・${esc(e.region)}</b><span>${esc(what)}</span></div><span class="nl">剩 ${left} 回合</span></div>`;
-  }).join('') + recent.map(e => `<div class="nw eco"><span class="ni">${e.icon || newsIcon(e)}</span><div class="nb"><b>${esc(e.name)}・${esc(e.region)}</b><span>${esc(e.text)}</span></div><span class="nl">這個月</span></div>`).join('');
+  }).join('') + recent.map(e => `<div class="nw eco"><span class="ni">${e.icon || newsIcon(e)}</span><div class="nb"><b>${esc(e.name)}・${esc(e.region)}</b><span>${esc(e.text)}</span></div><span class="nl">這個月</span></div>`).join('')
+    + cms.map(c => { const E = CARD_EFFECTS[c.eff] || {}; return `<div class="nw cm"><span class="ni">${E.icon || '🃏'}</span><div class="nb"><b>${esc(c.card)}・${esc(c.station)}</b><span>${esc(cmodText(s, c))}</span></div><span class="nl">${c.until !== undefined ? `剩 ${Math.max(1, c.until - s.round)} 回合` : '到決算'}</span></div>`; }).join('');
 }
 function destDistances() {
   const d = G && G.state.dest;
@@ -8891,6 +9122,7 @@ function openHelp() {
     <p><b>🏦 向銀行租物件：</b>輪到自己、擲骰子之前，按「向銀行租物件」可以從全地圖還沒人買、也沒人租的物件裡挑來租（每回合最多 ${G ? G.data.settings.rentMax || '不限' : 3} 個）。年租金是那個物件每年收益的 ${G ? G.data.settings.rentPct : 80}%，租下時先付第一年；之後每年決算領全額收益，再自動付下一年租金，錢不夠付就退租（不會變成負債），最後一年不用再付。租的物件不算資產、不算獨占，地圖上的格子是淡色；有人停在那站把它買下就收回，已付的租金不退（自己租的也可以自己買下）。</p>
     <p><b>💎 超高價物件：</b>每局開局時，會從「超高價物件」清單隨機挑幾個（10 億以上），各擺到一個物件站，整局都在那裡；哪幾站有，看開局時的紀錄，或地圖上左上角有藍色寶石的物件站。它算是那一站的物件，要獨占那一站就得連它一起買下。</p>
     <p><b>卡片：</b>停在<span style="color:#a77a00;font-weight:700">卡片站</span>抽一張卡（手上最多 ${G ? G.data.settings.handMax : 10} 張，滿了就不能抽）。輪到自己、擲骰子之前，點右邊的卡片可以使用或賣掉，每回合最多用 ${G ? G.data.settings.useMax : 3} 張（賣卡不算）。「免扣」和「防護」類的卡放在手上就會自動生效。每個人手上的卡片大家都看得到（點右邊的玩家）。錢不夠要賣東西時，也可以賣卡片。</p>
+    <p><b>車站卡（v3.4）：</b>用的時候要挑一站。🚧 路障：任何人（包括自己）走到那站就被擋下、停在那裡，路障跟著消失；沒人撞到 ${G ? G.data.settings.blockTurns : 6} 回合後消失。🌾 收益加倍／🥶 收益減少：那一站的物件在下一次年底決算時收益變多或變少（租的也算），算完就恢復。📈 漲價／🏷️ 降價：那一站的物件價格改變 ${G ? G.data.settings.priceTurns : 6} 回合，買價、賣價、總資產都照新價格，收益照原價。地圖上那一站會掛小牌子，右邊「事件」也看得到。</p>
     <p><b>衰神：</b>（原創造型：坐在下雨的烏雲上、戴烏帽子、腰綁注連繩、拿著御幣的小神明，被附身的小火車上面會坐著它）有人抵達目的地時，離目的地最遠的人會被衰神附身（一樣遠就一起附身；下次有人到目的地就換人）。被附身的人每走完一回合，衰神可能作怪：拿走錢、強迫賣掉一個物件、丟掉一張卡、下次擲骰子點數減半，至少每 ${G ? G.data.settings.curseEvery : 3} 回合作怪一次。被附身的人移動時經過別人（停在同一站、用直達車票飛過去都不算），衰神就轉給對方；被附身的人輪到 ${G ? G.data.settings.curseStay : 3} 次後，衰神自己離開。防護罩、免扣護身符擋不了衰神，只有送神卡能送走。</p>
     <p><b>隨機事件：</b>每個月月初有 ${G ? G.data.settings.eventChance : 40}% 的機會發生一個事件，發生在隨機一個地區：颱風（只在夏天）、地震會讓整個地區停駛，進出的路線也停，走到停駛的路線就停在前一站（直達車票照樣能飛）；銷售旺季讓那個地區的物件主人馬上加發收益；景氣差讓那個地區的物件打折一段時間（買比較便宜，但總資產和賣價也跟著變少）。事件在 Excel「事件」工作表調整。</p>
     <p><b>電腦玩家：</b>開新局時每個位置可以選「真人」或「電腦」（簡單／一般／困難），也可以全部都是電腦，看它們自己玩完一整局（可以按「快轉」）。簡單的電腦常亂走、看到物件就買；一般的會往目的地走、留一點錢再買；困難的會算好最划算的路線、搶獨占、專打第一名、想辦法甩掉衰神。電腦不會偷看骰子。電腦玩家由開遊戲的那台電腦操作；那台關掉或睡著超過 ${G ? G.data.settings.cpuTakeoverSec : 10} 秒，會由其他開著的電腦自動接手。</p>
