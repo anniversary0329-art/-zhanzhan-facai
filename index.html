@@ -242,6 +242,8 @@ svg.die.one circle { fill: #d62828; }
 .seg { display: flex; flex-wrap: wrap; gap: 6px; }
 .seg button { padding: 7px 14px; border-radius: 9px; border: 1.5px solid #cdbf9f; background: #fff; font-weight: 700; }
 .seg button.on { background: var(--navy); color: #fff; border-color: var(--navy); }
+.seg input.seg-own { width: 92px; padding: 6px 8px; border-radius: 9px; border: 1.5px dashed #cdbf9f; background: #fff; font-weight: 700; font-size: 14px; }
+.seg input.seg-own.on { border-style: solid; border-color: var(--navy); box-shadow: 0 0 0 2px var(--navy) inset; }
 .pname { display: flex; align-items: center; gap: 8px; margin-bottom: 6px; }
 .pname .pin { width: 26px; height: 26px; font-size: 13px; }
 .modal-actions { display: flex; justify-content: flex-end; gap: 10px; margin-top: 18px; }
@@ -887,7 +889,7 @@ pre.diag { background: #f6f2e8; padding: 12px; border-radius: 10px; font-size: 1
         <circle cx="128" cy="22" r="11" fill="#f2b705"/><text x="128" y="27" text-anchor="middle" font-size="14" font-weight="900" fill="#5a4300">$</text>
       </svg>
       <h1 id="start-title">站站發財</h1>
-      <p class="tagline">2～4 人輪流玩的鐵路大富翁</p>
+      <p class="tagline">2～4 人（自填最多 8 人）輪流玩的鐵路大富翁</p>
     </div>
     <ol class="steps">
       <li><b>雲端連線</b>：每個人打開這個網頁，按「☁ 雲端連線玩」，進同一個對局就可以一起玩（手機、電腦都可以）。</li>
@@ -994,7 +996,7 @@ const JAPAN_PATH = "M142.4,1420.0L143.8,1425.4L141.8,1427.1L138.1,1435.6L135.5,1
    站站發財 — 鐵路大富翁
    功能 1：地圖、擲骰移動、岔路選方向、月份推進、公用槽多人輪流
    ===================================================================== */
-const APP_VERSION = '3.4';
+const APP_VERSION = '3.5';
 const APP_STAGE = '功能 25：房間代碼';
 const DATA_FILE = '遊戲資料.xlsx';
 // 雲端資料庫網址（Firebase 即時資料庫）；開始畫面的「雲端資料庫網址」可以改，改的會記在這台
@@ -1002,7 +1004,9 @@ const CLOUD_DB_URL = 'https://taotilan-game-default-rtdb.asia-southeast1.firebas
 const SAVE_DIR = '存檔';
 const STATE_FILE = '狀態.json';
 const SNAP_FILE = '資料.json';
-const PLAYER_COLORS = ['#ef7d00', '#6f42c1', '#0f9b8e', '#c2185b'];
+const PLAYER_COLORS = ['#ef7d00', '#6f42c1', '#0f9b8e', '#c2185b', '#1e6fd9', '#5c8a1e', '#8d5a3c', '#4a5a6a'];
+const MAX_PLAYERS = 8;   // 自填人數的上限（小火車、玩家顏色各 8 種）
+const MAX_YEARS = 99;    // 自填年數的上限
 const STATION_TYPES = ['物件', '加錢', '扣錢', '卡片'];
 const TYPE_CLASS = { 物件: 't-prop', 加錢: 't-plus', 扣錢: 't-minus', 卡片: 't-card' };
 const TYPE_LABEL = { 物件: '物件站', 加錢: '加錢站', 扣錢: '扣錢站', 卡片: '卡片站' };
@@ -1202,7 +1206,7 @@ const SETTING_DEFAULTS = {
 };
 // 電腦玩家：強度、預設名字、記錄「哪一台在操作電腦玩家」的檔案
 const CPU_LEVELS = { easy: '簡單', normal: '一般', hard: '困難' };
-const CPU_NAMES = ['鐵蛋', '嘟嘟', '咻咻', '隆隆'];
+const CPU_NAMES = ['鐵蛋', '嘟嘟', '咻咻', '隆隆', '叮叮', '轟轟', '噹噹', '嗚嗚'];
 const CPU_FILE = '電腦玩家.json';
 /* ---------- 小火車（玩家棋子）：原創的新幹線風造型，全部用程式畫，車身顏色跟著玩家顏色 ---------- */
 const TRAIN_NOSES = ['圓頭', '子彈', '長鼻', '楔形', '海豚', '火箭'];
@@ -7528,20 +7532,22 @@ const Lobby = {
     if (!App.data) return;
     const set = App.data.settings;
     const last = pref.get('lastNames', []);
-    let count = Math.min(4, Math.max(2, pref.get('lastCount', 2)));
+    let count = Math.min(MAX_PLAYERS, Math.max(1, parseInt(pref.get('lastCount', 2), 10) || 2));
     let years = set.defaultYears;
     const now = new Date();
     const defName = `${now.getMonth() + 1}月${now.getDate()}日 ${pad2(now.getHours())}:${pad2(now.getMinutes())}`;
-    const names = [0, 1, 2, 3].map(i => last[i] || `玩家${i + 1}`);
+    const SEATS = Array.from({ length: MAX_PLAYERS }, (_, i) => i);
+    const names = SEATS.map(i => last[i] || `玩家${i + 1}`);
     const lastCpu = pref.get('lastCpus', []);
-    const cpus = [0, 1, 2, 3].map(i => (CPU_LEVELS[lastCpu[i]] ? lastCpu[i] : ''));
+    const cpus = SEATS.map(i => (CPU_LEVELS[lastCpu[i]] ? lastCpu[i] : ''));
     const TYPES = [['', '👤 真人'], ['easy', '🤖 電腦・簡單'], ['normal', '🤖 電腦・一般'], ['hard', '🤖 電腦・困難']];
-    const touched = [false, false, false, false], humanName = [];
+    const touched = SEATS.map(() => false), humanName = [];
     openModal(`<h2>建立新對局</h2>
       <div class="form-row"><label>對局名稱</label><input type="text" id="f-name" maxlength="30" value="${esc(defName)}"></div>
-      <div class="form-row"><label>玩幾年？</label><div class="seg" id="f-years">${set.yearOptions.map(y => `<button data-v="${y}">${y} 年</button>`).join('')}</div>
+      <div class="form-row"><label>玩幾年？</label><div class="seg" id="f-years">${set.yearOptions.map(y => `<button data-v="${y}">${y} 年</button>`).join('')}<input type="number" class="seg-own" id="f-years-own" min="1" max="${MAX_YEARS}" step="1" inputmode="numeric" placeholder="自填年數" title="自己填幾年（1～${MAX_YEARS}）"></div>
         <div class="muted" style="font-size:12px;margin-top:6px">每輪每人走一次＝1 個月；${yearRangeText(set.startMonth)}，每年最後一個月月底決算</div></div>
-      <div class="form-row"><label>幾個人？</label><div class="seg" id="f-count">${[2, 3, 4].map(n => `<button data-v="${n}">${n} 人</button>`).join('')}</div></div>
+      <div class="form-row"><label>幾個人？</label><div class="seg" id="f-count">${[2, 3, 4].map(n => `<button data-v="${n}">${n} 人</button>`).join('')}<input type="number" class="seg-own" id="f-count-own" min="1" max="${MAX_PLAYERS}" step="1" inputmode="numeric" placeholder="自填人數" title="自己填幾個人（1～${MAX_PLAYERS}）"></div>
+        <div class="muted" style="font-size:12px;margin-top:6px">按鈕沒有的人數，可以在「自填人數」填 1～${MAX_PLAYERS} 人</div></div>
       <div class="form-row"><label>玩家（依照順序輪流；每個位置可以選真人或電腦）</label><div id="f-players"></div></div>
       <div class="form-row"><label>這台電腦是誰在操作？</label><div class="seg" id="f-seat"></div></div>
       <div class="modal-actions"><button class="btn" data-x>取消</button><button class="btn primary" data-ok>建立並進入</button></div>`, box => {
@@ -7549,6 +7555,14 @@ const Lobby = {
       const paint = () => {
         $$('#f-years button', box).forEach(b => b.classList.toggle('on', +b.dataset.v === years));
         $$('#f-count button', box).forEach(b => b.classList.toggle('on', +b.dataset.v === count));
+        // 自填欄：數字不在按鈕裡就顯示在自填欄（例如上次自填 6 人）
+        const yo = $('#f-years-own', box), co = $('#f-count-own', box);
+        const yBtn = set.yearOptions.includes(years), cBtn = [2, 3, 4].includes(count);
+        if (!yBtn && document.activeElement !== yo) yo.value = years;
+        if (yBtn && document.activeElement !== yo) yo.value = '';
+        if (!cBtn && document.activeElement !== co) co.value = count;
+        if (cBtn && document.activeElement !== co) co.value = '';
+        yo.classList.toggle('on', !yBtn); co.classList.toggle('on', !cBtn);
         const cur = $$('#f-players input', box).map(i => i.value);
         cur.forEach((v, i) => { names[i] = v; });
         $('#f-players', box).innerHTML = Array.from({ length: count }, (_, i) =>
@@ -7580,6 +7594,22 @@ const Lobby = {
       };
       $$('#f-years button', box).forEach(b => b.onclick = () => { years = +b.dataset.v; paint(); });
       $$('#f-count button', box).forEach(b => b.onclick = () => { count = +b.dataset.v; paint(); });
+      // 自填：打字時就換；超出範圍的在離開欄位時拉回範圍內
+      const own = (id, lo, hi, get, put) => {
+        const inp = $(id, box);
+        const val = () => { const n = Math.round(Number(inp.value)); return inp.value.trim() !== '' && Number.isFinite(n) ? n : null; };
+        inp.addEventListener('input', () => { const n = val(); if (n !== null && n >= lo && n <= hi && n !== get()) { put(n); paint(); } });
+        inp.addEventListener('change', () => {
+          const n = val();
+          if (n === null) { inp.value = ''; paint(); return; }
+          const c = Math.min(hi, Math.max(lo, n));
+          if (c !== n) toast(`只能填 ${lo}～${hi}，先當作 ${c}`, 'warn');
+          inp.value = c; put(c); paint();
+        });
+        inp.addEventListener('keydown', e => { if (e.key === 'Enter') inp.blur(); });
+      };
+      own('#f-years-own', 1, MAX_YEARS, () => years, n => { years = n; });
+      own('#f-count-own', 1, MAX_PLAYERS, () => count, n => { count = n; });
       paint();
       $('[data-x]', box).onclick = closeModal;
       $('[data-ok]', box).onclick = async () => {
