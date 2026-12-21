@@ -996,7 +996,7 @@ const JAPAN_PATH = "M142.4,1420.0L143.8,1425.4L141.8,1427.1L138.1,1435.6L135.5,1
    站站發財 — 鐵路大富翁
    功能 1：地圖、擲骰移動、岔路選方向、月份推進、公用槽多人輪流
    ===================================================================== */
-const APP_VERSION = '3.5';
+const APP_VERSION = '3.5.1';
 const APP_STAGE = '功能 25：房間代碼';
 const DATA_FILE = '遊戲資料.xlsx';
 // 雲端資料庫網址（Firebase 即時資料庫）；開始畫面的「雲端資料庫網址」可以改，改的會記在這台
@@ -7552,6 +7552,20 @@ const Lobby = {
       <div class="form-row"><label>這台電腦是誰在操作？</label><div class="seg" id="f-seat"></div></div>
       <div class="modal-actions"><button class="btn" data-x>取消</button><button class="btn primary" data-ok>建立並進入</button></div>`, box => {
       let seat = App.store.kind === 'local' ? 'all' : '0';
+      let shownCount = count;
+      // 人數變多時，把視窗往下捲，讓新加的玩家露出來（手機上會被下面的按鈕和鍵盤擋住）
+      const reveal = () => {
+        const rows = $$('#f-players .pname', box), last = rows[rows.length - 1];
+        if (!last || !box.isConnected) return;
+        const act = $('.modal-actions', box), bR = box.getBoundingClientRect(), vv = window.visualViewport;
+        let limit = bR.bottom;
+        if (act) limit = Math.min(limit, act.getBoundingClientRect().top);
+        if (vv) limit = Math.min(limit, vv.offsetTop + vv.height);
+        let need = last.getBoundingClientRect().bottom - (limit - 8);
+        const co = $('#f-count-own', box);
+        if (document.activeElement === co) need = Math.min(need, co.getBoundingClientRect().top - bR.top - 8); // 正在打字：自填欄不要捲出畫面
+        if (need > 0) box.scrollBy({ top: need, behavior: 'smooth' });
+      };
       const paint = () => {
         $$('#f-years button', box).forEach(b => b.classList.toggle('on', +b.dataset.v === years));
         $$('#f-count button', box).forEach(b => b.classList.toggle('on', +b.dataset.v === count));
@@ -7591,6 +7605,8 @@ const Lobby = {
           const sb = $(`#f-seat button[data-v="${inp.dataset.i}"]`, box);
           if (sb) sb.textContent = cleanStr(inp.value) || `玩家${+inp.dataset.i + 1}`;
         });
+        if (count > shownCount) requestAnimationFrame(reveal);
+        shownCount = count;
       };
       $$('#f-years button', box).forEach(b => b.onclick = () => { years = +b.dataset.v; paint(); });
       $$('#f-count button', box).forEach(b => b.onclick = () => { count = +b.dataset.v; paint(); });
@@ -7598,7 +7614,10 @@ const Lobby = {
       const own = (id, lo, hi, get, put) => {
         const inp = $(id, box);
         const val = () => { const n = Math.round(Number(inp.value)); return inp.value.trim() !== '' && Number.isFinite(n) ? n : null; };
-        inp.addEventListener('input', () => { const n = val(); if (n !== null && n >= lo && n <= hi && n !== get()) { put(n); paint(); } });
+        const typed = () => { const n = val(); if (n !== null && n >= lo && n <= hi && n !== get()) { put(n); paint(); } };
+        inp.addEventListener('input', typed);
+        inp.addEventListener('keyup', typed); // 有些手機鍵盤打數字時不會送出 input
+        inp.addEventListener('blur', () => setTimeout(reveal, 350)); // 收起鍵盤後再捲一次
         inp.addEventListener('change', () => {
           const n = val();
           if (n === null) { inp.value = ''; paint(); return; }
