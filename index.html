@@ -2,7 +2,7 @@
 <html lang="zh-Hant">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1">
 <title>站站發財</title>
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%2322415f'/%3E%3Cpath d='M10 22h30a12 12 0 0 1 12 12v10H10z' fill='%23e8592a'/%3E%3Crect x='14' y='26' width='8' height='7' rx='1.5' fill='%23fffaf0'/%3E%3Crect x='26' y='26' width='8' height='7' rx='1.5' fill='%23fffaf0'/%3E%3Ccircle cx='19' cy='47' r='4' fill='%23fffaf0'/%3E%3Ccircle cx='42' cy='47' r='4' fill='%23fffaf0'/%3E%3Ccircle cx='50' cy='14' r='8' fill='%23f2b705'/%3E%3C/svg%3E">
 <style>
@@ -797,6 +797,13 @@ pre.diag { background: #f6f2e8; padding: 12px; border-radius: 10px; font-size: 1
    ===================================================================== */
 @supports (height: 100dvh) { .screen { height: 100dvh; } }
 @media (hover: none) { .hint { display: none; } }
+/* 手機不要整頁放大（v3.5.2）：iPhone 點到字小於 16px 的輸入欄會自動放大整頁，之後上面和右邊就被切掉 */
+html { -webkit-text-size-adjust: 100%; text-size-adjust: 100%; }
+@media (hover: none) {
+  * { touch-action: pan-x pan-y; }
+  input, select, .form-row input[type=text], .seg input.seg-own, .rent-ctl select, .pname .ptype { font-size: 16px; }
+  .seg input.seg-own { width: 100px; }
+}
 @media (max-width: 760px) {
   body { -webkit-text-size-adjust: 100%; }
   .btn { padding: 9px 14px; }
@@ -859,7 +866,28 @@ pre.diag { background: #f6f2e8; padding: 12px; border-radius: 10px; font-size: 1
   .side { flex: 0 0 300px; padding: 6px; gap: 6px; border-top: 0; border-left: 1px solid var(--line); padding-bottom: max(6px, env(safe-area-inset-bottom)); }
   .dest-chip { order: 0; flex: 0 1 auto; }
   .legend { display: none; }
-  .modal-box { max-height: 94vh; padding: 14px 16px; }
+  .modal { align-items: center; }
+  .modal-box { width: min(640px, 96vw) !important; max-height: 94vh; max-height: 94dvh; padding: 14px 16px; border-radius: 16px; }
+  .modal-actions { position: sticky; bottom: -14px; background: var(--panel); padding: 8px 0 4px; margin-top: 10px; }
+  /* 橫拿時高度很少：按鈕和間距縮小，右邊一眼能看到比較多東西 */
+  .topbar { flex-wrap: nowrap; }
+  .top-actions { flex-shrink: 0; }
+  .top-actions .btn { white-space: nowrap; }
+  .dest-chip { min-width: 0; overflow: hidden; }
+  .side .card { padding: 8px 10px; }
+  .act { min-height: 0; }
+  .side .act-who { margin-bottom: 6px; font-size: 15px; }
+  .btn.roll { padding: 9px; font-size: 18px; }
+  .btn.rent-open { padding: 7px 6px; margin-top: 6px; font-size: 13px; }
+  .hand { margin-top: 8px; padding-top: 7px; }
+  .map-ctrl { left: 8px; top: 8px; gap: 5px; }
+  .map-ctrl button { width: 40px; height: 32px; font-size: 13px; }
+  .banner { min-width: 0; width: max-content; max-width: 92%; padding: 8px 18px 10px; top: 8%; }
+  .banner .b-name { font-size: 28px; letter-spacing: 2px; }
+}
+/* 很矮的手機橫拿：地圖按鈕排成兩欄才放得下 */
+@media (max-height: 270px) and (orientation: landscape) {
+  .map-ctrl { display: grid; grid-template-columns: auto auto; }
 }
 @media (max-width: 760px) {
   .errbar { top: 0; bottom: auto; padding-top: max(10px, env(safe-area-inset-top)); flex-wrap: wrap; }
@@ -996,7 +1024,7 @@ const JAPAN_PATH = "M142.4,1420.0L143.8,1425.4L141.8,1427.1L138.1,1435.6L135.5,1
    站站發財 — 鐵路大富翁
    功能 1：地圖、擲骰移動、岔路選方向、月份推進、公用槽多人輪流
    ===================================================================== */
-const APP_VERSION = '3.5.1';
+const APP_VERSION = '3.5.2';
 const APP_STAGE = '功能 25：房間代碼';
 const DATA_FILE = '遊戲資料.xlsx';
 // 雲端資料庫網址（Firebase 即時資料庫）；開始畫面的「雲端資料庫網址」可以改，改的會記在這台
@@ -9005,6 +9033,22 @@ function doRent(id) {
   Cpu.touch();
 }
 // 手機（觸控）上，買物件、不買這種按了就換人的按鈕要按兩次，避免滑動清單時誤觸
+// 整頁被放大時（點輸入欄、連點兩下、轉方向…）縮回原本大小，不然上面和右邊會被切掉（v3.5.2）
+function resetPageZoom() {
+  const vv = window.visualViewport, meta = $('meta[name=viewport]'), el = document.activeElement;
+  if (!vv || !meta || vv.scale < 1.01 || !isTouch()) return;
+  if (el && /^(INPUT|SELECT|TEXTAREA)$/.test(el.tagName)) return; // 正在打字先不動，離開欄位再縮回
+  const base = 'width=device-width, initial-scale=1, maximum-scale=1';
+  meta.setAttribute('content', base + ', minimum-scale=1, user-scalable=no');
+  setTimeout(() => { meta.setAttribute('content', base); window.scrollTo(0, 0); }, 300);
+}
+(() => {
+  let t = 0;
+  const later = () => { clearTimeout(t); t = setTimeout(resetPageZoom, 350); };
+  if (window.visualViewport) window.visualViewport.addEventListener('resize', later);
+  window.addEventListener('orientationchange', later);
+  document.addEventListener('focusout', later);
+})();
 const isTouch = () => !!(window.matchMedia && matchMedia('(hover: none)').matches);
 function confirmTap(btn, label, fn) {
   if (!btn || !isTouch()) { fn(); return; }
